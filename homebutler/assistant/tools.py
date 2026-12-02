@@ -37,7 +37,7 @@ CACHE = {"type": "ephemeral", "ttl": "1h"}
 DEVICE_KINDS = {"control_ac": ("ac", "空調"), "control_ir": ("ir", "IR 設備"), "control_dehumidifier": (None, "除濕機")}
 TYPES = {"str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": "number"}, "bool": {"type": "boolean"},
          "intlist": {"type": "array", "items": {"type": "integer"}}}
-ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str"}
+ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str", "end_date": "str", "end_time": "str", "no_end": "bool"}
 FAILED = "抱歉，系統暫時出了點問題，請稍後再試。"
 NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎？"
 REFUSED = "抱歉，這個要求我沒辦法處理，可以換個說法再試一次。"     # the model's safety check declined

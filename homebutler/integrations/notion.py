@@ -12,6 +12,7 @@ from datetime import date, datetime
 import httpx
 
 from homebutler.domain.todos.notion import Event
+from homebutler.domain.todos.service import check_end
 
 log = logging.getLogger("homebutler.notion")
 VERSION = "2022-06-28"
@@ -77,8 +78,21 @@ def _day(text: str | None) -> date | None:
         return None
 
 
+def _end(text: str | None) -> tuple[date | None, time | None]:
+    if not text:
+        return None, None
+    if "T" in text:
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            return None, None
+        return moment.date(), moment.time().replace(second=0, microsecond=0)
+    return _day(text), None
+
+
 def to_event(item: dict) -> Event | None:
-    start = (item.get("Date") or {}).get("start") if isinstance(item.get("Date"), dict) else None
+    span = item.get("Date") if isinstance(item.get("Date"), dict) else {}
+    start = span.get("start")
     if not item.get("Event") or not start or not item.get("_page_id"):
         return None
     if "T" in start:
@@ -86,9 +100,16 @@ def to_event(item: dict) -> Event | None:
             moment = datetime.fromisoformat(start)
         except ValueError:
             return None
-        return Event(item["_page_id"], item["Event"], moment.date(), moment.time().replace(second=0, microsecond=0))
-    day = _day(start)
-    return Event(item["_page_id"], item["Event"], day, None) if day else None
+        day, at = moment.date(), moment.time().replace(second=0, microsecond=0)
+    else:
+        day, at = _day(start), None
+        if day is None:
+            return None
+    try:
+        end_day, end_at = check_end(day, at, *_end(span.get("end")))
+    except ValueError:
+        end_day, end_at = None, None                  # an end that does not fit is left out, the to-do still comes
+    return Event(item["_page_id"], item["Event"], day, at, end_day, end_at)
 
 
 class Notion:

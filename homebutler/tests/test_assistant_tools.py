@@ -130,6 +130,20 @@ class ToolButlerTests(ToolBase):
         self.assertEqual(self.say("連結 Google 日曆"), "點這裡：https://accounts.example/auth?state=s1")
         self.assertIn("unlink_google_calendar", [t["name"] for t in self.tool_claude.requests[-1][1]])
 
+    def test_a_to_do_can_be_given_an_end_and_lose_it(self):
+        self.tool_claude.steps = [step(use("add_todo", item="開會", date="2026-10-22", time="14:00", end_time="16:00")), step(say("好")),
+                                  step(use("modify_todo", item="開會", no_end=True)), step(say("好"))]
+        self.say("明天兩點到四點開會")
+        from homebutler.store.models import Todo
+        with self.store.transaction() as s:
+            self.assertEqual(s.query(Todo).one().end_time.strftime("%H:%M"), "16:00")
+        self.say("開會不用結束時間")
+        with self.store.transaction() as s:
+            self.assertIsNone(s.query(Todo).one().end_time)
+        names = {t["name"]: t for t in self.tool_claude.requests[0][1]}
+        self.assertIn("end_time", names["add_todo"]["input_schema"]["properties"])
+        self.assertEqual(names["modify_todo"]["input_schema"]["properties"]["no_end"], {"type": "boolean"})
+
     def test_failures_are_shown_in_the_handlers_words(self):
         self.tool_claude.steps = [step(use("delete_food", name="蛋")), step(say("已劃掉"))]
         self.assertEqual(self.say("蛋吃完了"), "已劃掉\n❌ 找不到 蛋")

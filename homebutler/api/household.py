@@ -53,7 +53,8 @@ def _result(request: Request, outcome, view=None):
 
 def todo_view(t: Todo) -> dict:
     return {"id": t.id, "title": t.title, "due_date": t.due_date.isoformat() if t.due_date else None,
-            "due_time": todos.show_time(t.due_time) or None, "assignee": t.assignee.name if t.assignee else None,
+            "due_time": todos.show_time(t.due_time) or None, "end_date": t.end_date.isoformat() if t.end_date else None,
+            "end_time": todos.show_time(t.end_time) or None, "assignee": t.assignee.name if t.assignee else None,
             "visibility": t.visibility, "status": t.status, "source": t.source, "read_only": t.read_only,
             "light_reminder": t.light_reminder, "light_area_ids": [a.id for a in t.light_areas], "template_id": t.template_id}
 
@@ -83,6 +84,8 @@ class NewTodo(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     due_date: str | None = None
     due_time: str | None = None
+    end_date: str | None = None           # only when it ends on a later day
+    end_time: str | None = None
     assignee: str | None = None
     visibility: str = "private"
     light_reminder: bool | None = None
@@ -94,6 +97,8 @@ class TodoChanges(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     due_date: str | None = None
     due_time: str | None = None           # "" clears the time
+    end_date: str | None = None           # end_date and end_time both "" clear the end
+    end_time: str | None = None
     assignee: str | None = None
     visibility: str | None = None
     light_reminder: bool | None = None
@@ -114,7 +119,7 @@ def todo_page(request: Request, user: DashboardUser = Depends(member)):
 def add_todo(body: NewTodo, request: Request, user: DashboardUser = Depends(member)):
     with request.app.state.store.transaction() as s:
         outcome = todos.add(s, s.get(Member, user.member.id), title=body.title, due_date=body.due_date, due_time=body.due_time,
-                            assignee=body.assignee, visibility=body.visibility, light_reminder=body.light_reminder,
+                            end_date=body.end_date, end_time=body.end_time, assignee=body.assignee, visibility=body.visibility, light_reminder=body.light_reminder,
                             light_area_ids=body.light_area_ids)
         view = todo_view(outcome.todo) if outcome.ok else None
     return _result(request, outcome, view)

@@ -77,6 +77,18 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - 2026-12-02 開啟時，effort 預設（high）一則要一分鐘左右；`ASSISTANT_EFFORT=low` 後明顯變快（使用者實測）。
 - 舊的那套在工具式開給全家、穩定之後才刪。
 
+## 待辦的結束（時段與跨日，2026-12-02）
+
+使用者要「同一件事在 HB、LINE、Dashboard、Google、Notion 看到的時間一樣」。待辦多了可選的 `end_date`、`end_time`（遷移 `0016`），規則全在 `domain/todos/service.py`：
+
+- `check_end`：同一天只存結束時間；跨日有開始時間時要有結束時間；沒有開始時間的跨日是全天（只存結束日期）；結束要在開始之後。
+- `show_span`：14:00／14:00–16:00／22:00 → 12/10 06:00／→ 12/26。清單、LINE、每晚推播、指派通知、提醒都用它。
+- 只改開始、沒給結束：結束跟著移動，長度不變（`_moved_end`）；開始時間被拿掉時結束時間也拿掉。
+- 提醒：開始前提醒與燈光看開始；逾時提醒從**結束**算（14:00–16:00 的會議 14:10 不會說未完成）。
+- Google「待辦」日曆：開始、結束雙向對應；沒有結束的待辦在 Google 是 30 分鐘，剛好 30 分鐘的事件（已連結、HB 這邊沒有結束時）也當成沒有結束，所以不會來回變動。
+- Notion 待辦帶入 Notion 的結束；放不進規則的結束（例如比開始早）略過，待辦照樣進來。
+- 重複待辦（HB 自己的規則）沒有時段，使用者同意先不做。Dashboard 的顯示與編輯另外改（Dashboard repo）。
+
 ## Google 日曆同步
 
 設計在 [管家升級計畫](docs/assistant-upgrade-plan.md) §3–4；程式 `domain/accounts.py`（連結、加密的權杖、更新權杖）、`domain/todos/calendar.py`（同步）、`integrations/google_calendar.py`、`api/oauth.py`（登入後回來的頁面）。

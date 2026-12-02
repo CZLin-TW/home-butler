@@ -4,7 +4,7 @@ Called only with the events of a member whose Notion query succeeded; a failed q
 nothing for that member, or one timeout would wipe their "done" markers and bring every task back.
 
 Matching is by Notion page id, which survives renames and date changes:
-  - a task still in Notion: title, date and time follow Notion; its done/open status stays ours
+  - a task still in Notion: title, date, time and end follow Notion; its done/open status stays ours
   - a task no longer in Notion (or no longer matching the member's filter): archived; if it comes back it
     opens again
   - a new task: added as an open, private, read-only (unless the member may write) to-do
@@ -27,6 +27,12 @@ class Event:
     title: str
     due_date: date
     due_time: time | None
+    end_date: date | None = None
+    end_time: time | None = None
+
+    @property
+    def values(self) -> tuple:
+        return self.title, self.due_date, self.due_time, self.end_date, self.end_time
 
 
 @dataclass
@@ -47,8 +53,8 @@ def apply(session: Session, member: Member, events: list[Event]) -> Changes:
             todo.archived_at = utcnow()
             changes.archived += 1
             continue
-        if (todo.title, todo.due_date, todo.due_time) != (event.title, event.due_date, event.due_time):
-            todo.title, todo.due_date, todo.due_time = event.title, event.due_date, event.due_time
+        if (todo.title, todo.due_date, todo.due_time, todo.end_date, todo.end_time) != event.values:
+            todo.title, todo.due_date, todo.due_time, todo.end_date, todo.end_time = event.values
             changes.updated += 1
         todo.read_only = not member.notion_writable
     returning = {t.external_id: t for t in session.scalars(
@@ -64,10 +70,11 @@ def apply(session: Session, member: Member, events: list[Event]) -> Changes:
         if todo is not None:
             # Left Notion's view earlier and is back: open again, as a new task would be.
             todo.archived_at, todo.status, todo.completed_at = None, "open", None
-            todo.title, todo.due_date, todo.due_time = event.title, event.due_date, event.due_time
+            todo.title, todo.due_date, todo.due_time, todo.end_date, todo.end_time = event.values
             todo.read_only = not member.notion_writable
         else:
             session.add(Todo(household_id=member.household_id, title=event.title, due_date=event.due_date, due_time=event.due_time,
+                             end_date=event.end_date, end_time=event.end_time,
                              assignee_id=member.id, visibility="private", source="notion", read_only=not member.notion_writable,
                              external_id=page_id))
         changes.added += 1

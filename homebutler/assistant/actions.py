@@ -118,6 +118,7 @@ def _done(turn: Turn, outcome) -> str:
 def add_todo(turn: Turn, d: dict):
     with turn.services.store.transaction() as s:
         return _done(turn, todos.add(s, turn.member(s), title=d.get("item"), due_date=d.get("date"), due_time=d.get("time"),
+                                     end_date=d.get("end_date"), end_time=d.get("end_time"),
                                      assignee=d.get("person") or None, visibility=d.get("type") or "私人",
                                      light_reminder=d.get("light_notify"), light_area_name=d.get("light_area")))
 
@@ -128,7 +129,8 @@ def _selector(d: dict) -> dict:
 
 def modify_todo(turn: Turn, d: dict):
     names = {"item_new": "title", "date": "due_date", "time": "due_time", "person": "assignee", "type": "visibility",
-             "light_notify": "light_reminder", "light_area": "light_area_name"}
+             "light_notify": "light_reminder", "light_area": "light_area_name", "end_date": "end_date", "end_time": "end_time",
+             "no_end": "no_end"}
     changes = {new: d[old] for old, new in names.items() if old in d}
     with turn.services.store.transaction() as s:
         return _done(turn, todos.modify(s, turn.member(s), changes, **_selector(d)))

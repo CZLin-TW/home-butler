@@ -4,7 +4,8 @@ Every minute, per linked member, the whole calendar window (a week back to four 
 events as instances) is read and compared with the links:
 
 - A linked pair: whichever side changed since the last sync wins (both changed: the later change wins);
-  title, date and time only. A to-do done in HB gets ✅ in front of the event's title and the link ends; an
+  title, start and end only. An event exactly half an hour long is how HB shows a to-do with no end, so it
+  does not give the to-do an end. A to-do done in HB gets ✅ in front of the event's title and the link ends; an
   event someone put ✅ on in Google completes the to-do. Deleted on either side: deleted on the other.
   A to-do that lost its date or went to someone else leaves this calendar.
 - A new event becomes a private to-do (source "google"); of a recurring series only the earliest instance not
@@ -23,6 +24,7 @@ from datetime import date, datetime, time, timedelta, tzinfo
 from sqlalchemy import select
 
 from homebutler.domain.todos import service as todos
+from homebutler.domain.todos.service import check_end
 from homebutler.integrations.google_calendar import GoogleAuthError, GoogleError
 from homebutler.store.models import CalendarLink, Member, Todo, utcnow
 
@@ -33,27 +35,49 @@ BACK, AHEAD = timedelta(days=7), timedelta(days=120)
 LENGTH = timedelta(minutes=30)            # how long an event HB makes for a to-do with a time
 
 
-def event_values(event: dict, zone: tzinfo) -> tuple[str, date | None, time | None]:
+def event_values(event: dict, zone: tzinfo) -> tuple:
+    """(title, date, time, end date, end time) as a to-do holds them (service.check_end): an end the same day
+    has no date; an all-day event over several days ends on its last day."""
     title = str(event.get("summary") or "").strip()
-    start = event.get("start") or {}
+    start, end = event.get("start") or {}, event.get("end") or {}
     if start.get("date"):
-        return title, date.fromisoformat(start["date"]), None
+        day = date.fromisoformat(start["date"])
+        last = date.fromisoformat(end["date"]) - timedelta(days=1) if end.get("date") else day
+        return title, day, None, (last if last > day else None), None
     if start.get("dateTime"):
         moment = datetime.fromisoformat(start["dateTime"]).astimezone(zone)
-        return title, moment.date(), moment.time().replace(second=0, microsecond=0)
-    return title, None, None
+        day, at = moment.date(), moment.time().replace(second=0, microsecond=0)
+        if not end.get("dateTime"):
+            return title, day, at, None, None
+        finish = datetime.fromisoformat(end["dateTime"]).astimezone(zone)
+        try:
+            end_day, end_at = check_end(day, at, finish.date(), finish.time().replace(second=0, microsecond=0))
+        except ValueError:
+            end_day, end_at = None, None
+        return title, day, at, end_day, end_at
+    return title, None, None, None, None
 
 
-def event_body(title: str, day: date, at: time | None, zone: tzinfo, zone_name: str, old: dict | None = None) -> dict:
+def event_body(title: str, day: date, at: time | None, end_day: date | None, end_at: time | None, zone: tzinfo,
+               zone_name: str) -> dict:
     if at is None:
         return {"summary": title, "start": {"date": day.isoformat(), "dateTime": None},
-                "end": {"date": (day + timedelta(days=1)).isoformat(), "dateTime": None}}
-    length = LENGTH
-    if old and (old.get("start") or {}).get("dateTime") and (old.get("end") or {}).get("dateTime"):
-        length = datetime.fromisoformat(old["end"]["dateTime"]) - datetime.fromisoformat(old["start"]["dateTime"])
+                "end": {"date": ((end_day or day) + timedelta(days=1)).isoformat(), "dateTime": None}}
     start = datetime.combine(day, at, zone)
+    finish = datetime.combine(end_day or day, end_at, zone) if end_at is not None else start + LENGTH   # no end: half an hour
     return {"summary": title, "start": {"dateTime": start.isoformat(), "timeZone": zone_name, "date": None},
-            "end": {"dateTime": (start + length).isoformat(), "timeZone": zone_name, "date": None}}
+            "end": {"dateTime": finish.isoformat(), "timeZone": zone_name, "date": None}}
+
+
+def _no_end_if_default(theirs: tuple) -> tuple:
+    """An event exactly half an hour long stands for a to-do with no end (that is how HB makes them), so it
+    does not give the to-do one."""
+    title, day, at, end_day, end_at = theirs
+    if at is not None and end_at is not None:
+        start = datetime.combine(day, at)
+        if datetime.combine(end_day or day, end_at) - start == LENGTH:
+            return title, day, at, None, None
+    return theirs
 
 
 def _new(body: dict) -> dict:
@@ -68,8 +92,8 @@ def _updated(event: dict) -> datetime:
         return datetime.min.replace(tzinfo=utcnow().tzinfo)
 
 
-def _todo_values(todo: Todo) -> tuple[str, date | None, time | None]:
-    return todo.title, todo.due_date, todo.due_time
+def _todo_values(todo: Todo) -> tuple:
+    return todo.title, todo.due_date, todo.due_time, todo.end_date, todo.end_time
 
 
 class CalendarSync:
@@ -121,7 +145,7 @@ class CalendarSync:
         with self.store.transaction() as s:
             link = s.get(CalendarLink, link_id)
             todo, event_id = link.todo, link.event_id
-            synced = (link.synced_title, link.synced_date, link.synced_time)
+            synced = (link.synced_title, link.synced_date, link.synced_time, link.synced_end_date, link.synced_end_time)
             mine = todo is not None and todo.assignee_id == member_id
             done = mine and todo.status == "done"
             gone = not mine or todo.due_date is None or (todo.archived_at is not None and todo.status != "done")
@@ -136,6 +160,8 @@ class CalendarSync:
                 s.delete(link)
             return
         theirs = event_values(event, self.zone)
+        if synced[3:] == (None, None):
+            theirs = _no_end_if_default(theirs)
         if gone:                                           # deleted, undated or someone else's in HB: off this calendar
             cal.delete(calendar_id, event_id)
             counts["deleted"] += 1
@@ -161,7 +187,7 @@ class CalendarSync:
         if ours_changed and (not theirs_changed or changed_at >= _updated(event)):
             if ours[1] is None:
                 return
-            cal.patch(calendar_id, event_id, event_body(ours[0], ours[1], ours[2], self.zone, self.zone_name, event))
+            cal.patch(calendar_id, event_id, event_body(*ours, self.zone, self.zone_name))
             final = ours
             counts["to_google"] += 1
         else:
@@ -170,10 +196,11 @@ class CalendarSync:
         with self.store.transaction() as s:
             link = s.get(CalendarLink, link_id)
             if final is theirs and theirs[1] is not None:
-                link.todo.title, link.todo.due_date, link.todo.due_time = theirs
+                todo = link.todo
+                todo.title, todo.due_date, todo.due_time, todo.end_date, todo.end_time = theirs
                 if theirs[2] is None:
-                    link.todo.light_reminder = False
-            link.synced_title, link.synced_date, link.synced_time = final
+                    todo.light_reminder = False
+            link.synced_title, link.synced_date, link.synced_time, link.synced_end_date, link.synced_end_time = final
 
     def _unlink(self, link_id: int) -> None:
         with self.store.transaction() as s:
@@ -192,10 +219,11 @@ class CalendarSync:
                                                                             CalendarLink.series_id.is_not(None))))
         candidates = []
         for event in events:
-            title, day, at = event_values(event, self.zone)
+            values = event_values(event, self.zone)
+            title, day, at = values[:3]
             if not title or title.startswith(DONE) or day is None or event["id"] in linked:
                 continue
-            candidates.append((day, at or time(0), event, (title, day, at)))
+            candidates.append((day, at or time(0), event, values))
         candidates.sort(key=lambda c: (c[0], c[1]))
         for _, _, event, values in candidates:
             series = event.get("recurringEventId")
@@ -205,14 +233,15 @@ class CalendarSync:
                 busy_series.add(series)
             with self.store.transaction() as s:
                 member = s.get(Member, member_id)
-                outcome = todos.add(s, member, title=values[0], due_date=values[1].isoformat(),
-                                    due_time=values[2].strftime("%H:%M") if values[2] else None, visibility="私人")
+                outcome = todos.add(s, member, title=values[0], due_date=values[1], due_time=values[2], end_date=values[3],
+                                    end_time=values[4], visibility="私人")
                 if outcome.todo is None:
                     continue
                 outcome.todo.source = "google"
                 s.flush()
                 s.add(CalendarLink(member_id=member_id, todo_id=outcome.todo.id, event_id=event["id"], series_id=series,
-                                   synced_title=values[0], synced_date=values[1], synced_time=values[2]))
+                                   synced_title=values[0], synced_date=values[1], synced_time=values[2],
+                                   synced_end_date=values[3], synced_end_time=values[4]))
             counts["from_google"] += 1
 
     def _send_out(self, cal, calendar_id, member_id, counts) -> None:
@@ -221,15 +250,15 @@ class CalendarSync:
             waiting = [(t.id, _todo_values(t)) for t in s.scalars(
                 select(Todo).where(Todo.assignee_id == member_id, Todo.source == "local", Todo.status == "open",
                                    Todo.archived_at.is_(None), Todo.due_date.is_not(None), Todo.id.not_in(linked)))]
-        for todo_id, (title, day, at) in waiting:
+        for todo_id, values in waiting:
             try:
-                event = cal.insert(calendar_id, _new(event_body(title, day, at, self.zone, self.zone_name)))
+                event = cal.insert(calendar_id, _new(event_body(*values, self.zone, self.zone_name)))
             except GoogleAuthError:
                 raise
             except GoogleError as error:
                 log.warning("a to-do could not be put in the calendar this time (%s)", error)
                 continue
             with self.store.transaction() as s:
-                s.add(CalendarLink(member_id=member_id, todo_id=todo_id, event_id=event["id"],
-                                   synced_title=title, synced_date=day, synced_time=at))
+                s.add(CalendarLink(member_id=member_id, todo_id=todo_id, event_id=event["id"], synced_title=values[0],
+                                   synced_date=values[1], synced_time=values[2], synced_end_date=values[3], synced_end_time=values[4]))
             counts["to_google"] += 1

@@ -68,8 +68,50 @@ def show_time(moment: time | None) -> str:
     return moment.strftime("%H:%M") if moment else ""
 
 
+def check_end(day: date | None, at: time | None, end_day: date | None, end_at: time | None) -> tuple[date | None, time | None]:
+    """The end as stored: an end the same day keeps no date. Raises ValueError (in the member's words) when it
+    does not fit the start: a time needs a start time, another day needs a time when the start has one, and
+    the end must come after the start."""
+    if end_day is None and end_at is None:
+        return None, None
+    if day is None:
+        raise ValueError("要先有日期才能設結束")
+    if at is None:
+        if end_at is not None:
+            raise ValueError("要先有開始時間才能設結束時間")
+        if end_day is None or end_day <= day:
+            raise ValueError("結束日期要在開始日期之後")
+        return end_day, None
+    if end_at is None:
+        raise ValueError("跨日的待辦也要有結束時間")
+    if datetime.combine(end_day or day, end_at) <= datetime.combine(day, at):
+        raise ValueError("結束要在開始之後")
+    return (end_day if end_day and end_day != day else None), end_at
+
+
+def show_span(todo) -> str:
+    """What follows the date: 14:00 / 14:00–16:00 / 14:00 → 12/26 10:00 / → 12/26 (all day, several days)."""
+    if todo.due_time is None:
+        return f"→ {todo.end_date.month}/{todo.end_date.day}" if todo.end_date else ""
+    start = show_time(todo.due_time)
+    if todo.end_time is None:
+        return start
+    if todo.end_date:
+        return f"{start} → {todo.end_date.month}/{todo.end_date.day} {show_time(todo.end_time)}"
+    return f"{start}–{show_time(todo.end_time)}"
+
+
+def ends_at(todo, zone) -> datetime | None:
+    """When a to-do with a time is over: its end, or its start when it has none."""
+    if todo.due_date is None or todo.due_time is None:
+        return None
+    if todo.end_time is not None:
+        return datetime.combine(todo.end_date or todo.due_date, todo.end_time, tzinfo=zone)
+    return datetime.combine(todo.due_date, todo.due_time, tzinfo=zone)
+
+
 def when(todo: Todo) -> str:
-    return " ".join(p for p in (todo.due_date.isoformat() if todo.due_date else "", show_time(todo.due_time)) if p)
+    return " ".join(p for p in (todo.due_date.isoformat() if todo.due_date else "", show_span(todo)) if p)
 
 
 def visible_to(actor: Member | None):
@@ -93,7 +135,7 @@ def member_named(session: Session, name: str) -> Member | None:
 def _assignment_notice(todo: Todo, by: Member | None, verb: str) -> list:
     if todo.assignee is None or (by is not None and todo.assignee_id == by.id) or not todo.assignee.line_user_id:
         return []
-    time_part = f" {show_time(todo.due_time)}" if todo.due_time else ""
+    time_part = f" {show_span(todo)}" if show_span(todo) else ""
     who = by.name if by else "管家"
     text = f"📋 {who} {verb}給你：\n{todo.title}（{todo.due_date.isoformat() if todo.due_date else ''}{time_part}）"
     return [(todo.assignee.line_user_id, text)]
@@ -101,12 +143,13 @@ def _assignment_notice(todo: Todo, by: Member | None, verb: str) -> list:
 
 def add(session: Session, actor: Member | None, *, title: str, due_date=None, due_time=None, assignee: str | None = None,
         visibility: str = "私人", light_reminder=None, light_area_ids=None, light_area_name=None,
-        household_id: int | None = None) -> Outcome:
+        household_id: int | None = None, end_date=None, end_time=None) -> Outcome:
     title = str(title or "").strip()
     if not title:
         return Outcome(False, "❌ 請告訴我待辦的內容")
     try:
         day, moment = parse_date(due_date), parse_time(due_time)
+        end_day, end_at = check_end(day, moment, parse_date(end_date), parse_time(end_time))
     except ValueError as error:
         return Outcome(False, f"❌ {error}")
     person = member_named(session, assignee) if assignee else actor
@@ -122,12 +165,12 @@ def add(session: Session, actor: Member | None, *, title: str, due_date=None, du
         areas = lighting.areas_for(session, home, wanted, moment is not None, area_ids=light_area_ids, area_name=light_area_name)
     except lighting.AreaError as error:
         return Outcome(False, f"❌ {error}")
-    todo = Todo(household_id=home, title=title, due_date=day, due_time=moment, assignee=person,
+    todo = Todo(household_id=home, title=title, due_date=day, due_time=moment, end_date=end_day, end_time=end_at, assignee=person,
                 visibility=VISIBILITY[visibility], light_reminder=wanted and moment is not None, light_areas=areas,
                 created_by_id=actor.id if actor else None)
     session.add(todo)
     session.flush()
-    time_part = f" {show_time(moment)}" if moment else ""
+    time_part = f" {show_span(todo)}" if show_span(todo) else ""
     kind = "🔒 私人" if todo.visibility == "private" else "📢 公開"
     light = f"，燈光提醒：{lighting.names(areas) or '未指定區域'}" if todo.light_reminder else ""
     return Outcome(True, f"✅ 已新增待辦：{title}（{day.isoformat() if day else ''}{time_part}）{kind}{light}", todo,
@@ -200,25 +243,36 @@ def complete(session: Session, actor: Member | None, day_start: datetime, **sele
 
 
 def modify(session: Session, actor: Member | None, changes: dict, **selector) -> Outcome:
-    """changes may hold: title, due_date, due_time ("" clears it), assignee, visibility, light_reminder,
-    light_area_ids, light_area_name."""
+    """changes may hold: title, due_date, due_time ("" clears it), end_date, end_time (both "" or no_end clear
+    the end), assignee, visibility, light_reminder, light_area_ids, light_area_name. A start that moves while
+    the end is not given takes the end along (same length)."""
     todo, problem = _choose(session, actor, selector)
     if todo is None:
         return Outcome(False, problem or f"❌ 找不到「{selector.get('title') or ''}」")
     label = todo.title
     if todo.read_only:
         return Outcome(False, f"❌ 「{label}」是外部行事曆的項目，請到原本的日曆上操作")
-    known = {"title", "due_date", "due_time", "assignee", "visibility", "light_reminder", "light_area_ids", "light_area_name"}
+    known = {"title", "due_date", "due_time", "end_date", "end_time", "no_end", "assignee", "visibility", "light_reminder",
+             "light_area_ids", "light_area_name"}
     if not set(changes) & known:
         return Outcome(False, f"❌ 找到「{label}」但沒收到任何要更新的欄位")
     before = todo.assignee_id
     try:
         if changes.get("title"):
             todo.title = str(changes["title"]).strip()
+        old_day, old_at, old_end = todo.due_date, todo.due_time, (todo.end_date, todo.end_time)
         if changes.get("due_date"):
             todo.due_date = parse_date(changes["due_date"])
         if "due_time" in changes:
             todo.due_time = parse_time(changes["due_time"])
+        if changes.get("no_end") or (changes.get("end_date") == "" and changes.get("end_time") == ""):
+            end = (None, None)
+        elif "end_date" in changes or "end_time" in changes:
+            end = (parse_date(changes.get("end_date")) if "end_date" in changes else old_end[0],
+                   parse_time(changes.get("end_time")) if "end_time" in changes else old_end[1])
+        else:
+            end = _moved_end(old_day, old_at, old_end, todo.due_date, todo.due_time)
+        todo.end_date, todo.end_time = check_end(todo.due_date, todo.due_time, *end)
     except ValueError as error:
         return Outcome(False, f"❌ {error}")
     if changes.get("assignee"):
@@ -244,8 +298,22 @@ def modify(session: Session, actor: Member | None, changes: dict, **selector) ->
     return Outcome(True, f"✅ 已更新「{label}」", todo, notices)
 
 
+def _moved_end(old_day, old_at, old_end, day, at) -> tuple:
+    """The end when only the start changed: moved by as much as the start (same length); dropped when the
+    start lost its time (a time span needs one) or its date."""
+    end_day, end_at = old_end
+    if (end_day is None and end_at is None) or day is None:
+        return None, None
+    if at is None:
+        return (end_day + (day - old_day), None) if end_day and old_day and old_at is None else (None, None)
+    if old_at is None or old_day is None or end_at is None:
+        return None, None
+    finish = datetime.combine(end_day or old_day, end_at) + (datetime.combine(day, at) - datetime.combine(old_day, old_at))
+    return finish.date(), finish.time()
+
+
 def listing(todos: list[Todo]) -> str:
     if not todos:
         return "目前沒有待辦事項"
-    lines = [f"• {t.title}（{show_date(t.due_date)}{(' ' + show_time(t.due_time)) if t.due_time else ''}）" for t in todos]
+    lines = [f"• {t.title}（{show_date(t.due_date)}{(' ' + show_span(t)) if show_span(t) else ''}）" for t in todos]
     return "待辦事項：\n" + "\n".join(lines)

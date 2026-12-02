@@ -92,11 +92,15 @@ TOOLS = [
     ("query_food", "無參數", []),
     ("add_todo", "item, date(YYYY-MM-DD), 選填 time(HH:MM), person(留空=自動填), type(「私人」或「公開」，預設私人), "
                  "light_notify(true/false，燈光/閃燈/呼吸燈提醒用；何時預設 true 見「待辦燈光提醒」規則), "
-                 "light_area(選填，照明區域名稱，例如「客廳」「主臥」；只有 light_notify=true 時使用)",
-     ["item", "date", "time", "person", "type", "light_notify", "light_area"]),
+                 "light_area(選填，照明區域名稱，例如「客廳」「主臥」；只有 light_notify=true 時使用), "
+                 "end_time(HH:MM，選填，有結束時間時才填，例如「兩點到四點」), end_date(YYYY-MM-DD，選填，只有結束在另一天時才填；"
+                 "沒有時間的跨日待辦只填 end_date)",
+     ["item", "date", "time", "person", "type", "light_notify", "light_area", "end_time", "end_date"]),
     ("modify_todo", "item, todo_id（沿用目前待辦的 ID 找目標），選填 date_orig(原日期), time_orig(原時間), item_new(改名), "
-                    "date(新日期), time(新時間), person, type, light_notify(true/false), light_area(照明區域名稱)",
-     ["item", "todo_id", "date_orig", "time_orig", "item_new", "date", "time", "person", "type", "light_notify", "light_area"]),
+                    "date(新日期), time(新時間), person, type, light_notify(true/false), light_area(照明區域名稱), "
+                    "end_time, end_date（同 add_todo；只改開始時沒帶結束，結束會跟著移動、長度不變）, no_end(true=拿掉結束)",
+     ["item", "todo_id", "date_orig", "time_orig", "item_new", "date", "time", "person", "type", "light_notify", "light_area",
+      "end_time", "end_date", "no_end"]),
     ("delete_todo", "item, todo_id（沿用目前待辦的 ID），舊資料沒有 ID 時用 item + date_orig(YYYY-MM-DD) + time_orig(HH:MM) 定位；"
                     "date/time 不用來定位", ["item", "todo_id", "date_orig", "time_orig"]),
     ("query_todo", "無參數", []),

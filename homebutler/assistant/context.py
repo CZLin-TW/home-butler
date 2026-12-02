@@ -36,7 +36,7 @@ def todo_info(session: Session, member: Member) -> str:
         return "目前沒有待辦事項"
     lines = []
     for t in found:
-        time_part = f" {todos.show_time(t.due_time)}" if t.due_time else ""
+        time_part = f" {todos.show_span(t)}" if todos.show_span(t) else ""
         kind = "（私人）" if t.visibility == "private" else "（公開）"
         who = t.assignee.name if t.assignee else ""
         lines.append(f"{t.title}／{who}／{t.due_date.isoformat() if t.due_date else ''}{time_part}{kind}／todo_id={t.id}")

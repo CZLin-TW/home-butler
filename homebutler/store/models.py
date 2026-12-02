@@ -209,6 +209,10 @@ class Todo(Base):
     title: Mapped[str] = mapped_column(String(200))
     due_date: Mapped[date | None] = mapped_column(Date)
     due_time: Mapped[time_of_day | None] = mapped_column(Time)
+    # Optional end (service.py `check_end`): an end time the same day, or an end on a later day (with a time
+    # when the start has one; all-day when it has none). Reminders after the start wait for the end.
+    end_date: Mapped[date | None] = mapped_column(Date)
+    end_time: Mapped[time_of_day | None] = mapped_column(Time)
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
     visibility: Mapped[str] = mapped_column(String(8), default="private")   # private | public
     status: Mapped[str] = mapped_column(String(8), default="open")          # open | done
@@ -268,6 +272,8 @@ class CalendarLink(Base):
     synced_title: Mapped[str] = mapped_column(Text, default="")
     synced_date: Mapped[date | None] = mapped_column(Date)
     synced_time: Mapped[time_of_day | None] = mapped_column(Time)
+    synced_end_date: Mapped[date | None] = mapped_column(Date)
+    synced_end_time: Mapped[time_of_day | None] = mapped_column(Time)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     todo: Mapped[Todo] = relationship()
 

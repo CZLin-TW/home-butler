@@ -58,7 +58,7 @@ class DailySummary:
             if t.due_date is None or t.due_date > tomorrow:
                 continue
             label = (f"{'⚠️ 未完成 ' if t.due_date <= today else ''}{'📅 ' if t.source != 'local' else ''}{t.title}"
-                     f"（{t.due_date.isoformat()}（{WEEKDAY[t.due_date.weekday()]}）{(' ' + todos.show_time(t.due_time)) if t.due_time else ''}）")
+                     f"（{t.due_date.isoformat()}（{WEEKDAY[t.due_date.weekday()]}）{(' ' + todos.show_span(t)) if todos.show_span(t) else ''}）")
             (private if t.visibility == "private" else public).append(label)
         if public:
             parts.append("明日與未完成待辦：" + "、".join(public))

@@ -5,7 +5,9 @@ the push succeeded):
   before        within 20 minutes before the time        「⏰ 提醒：…」
   late          10–60 minutes after, on the day           「⚠️ 未完成：…」
   late_<hours>  every whole hour after that, on the day   「⚠️ 已逾時約 N 小時：…」
-Late reminders stop at midnight; a reminder before the time crosses midnight correctly.
+"Before" is counted from the start; "late" from the end when the to-do has one (a meeting 14:00–16:00 is
+not late at 14:10), else from the start. Late reminders stop at midnight of the day it ended; a reminder
+before the time crosses midnight correctly.
 Private to-dos go to the assignee, public ones to every active member of the household.
 """
 from __future__ import annotations
@@ -16,7 +18,7 @@ from datetime import datetime, tzinfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from homebutler.domain.todos.service import show_time
+from homebutler.domain.todos.service import ends_at, show_span
 from homebutler.store.models import Member, ReminderLog, Todo
 
 
@@ -34,11 +36,14 @@ def _stage(todo: Todo, now: datetime, zone: tzinfo):
     if todo.due_date is None or todo.due_time is None:
         return None
     at = datetime.combine(todo.due_date, todo.due_time, tzinfo=zone)
-    minutes = (now - at).total_seconds() / 60
-    same_day = todo.due_date == now.astimezone(zone).date()
-    time_text = show_time(todo.due_time)
-    if -20 <= minutes <= 0:
+    time_text = show_span(todo)
+    if -20 <= (now - at).total_seconds() / 60 <= 0:
         return "before", f"⏰ 提醒：{todo.title}（{time_text}）"
+    over = ends_at(todo, zone)                          # late reminders count from the end, when there is one
+    minutes = (now - over).total_seconds() / 60
+    same_day = over.date() == now.astimezone(zone).date()
+    if minutes <= 0:
+        return None
     if same_day and minutes >= 60:
         hours = int(minutes // 60)
         return f"late_{hours}", f"⚠️ 已逾時約 {hours} 小時：{todo.title}（原訂 {time_text}）"

@@ -23,8 +23,9 @@ class FakeCalendar:
         event["updated"] = self.clock().isoformat()
         return event
 
-    def add(self, event_id, title, day, at=None, series=None):
-        event = {"id": event_id, "status": "confirmed", **event_body(title, day, at, ZONE, "Asia/Taipei")}
+    def add(self, event_id, title, day, at=None, series=None, end=None):
+        event = {"id": event_id, "status": "confirmed", **event_body(title, day, at, None, end, ZONE, "Asia/Taipei")}
+        event = {k: ({kk: vv for kk, vv in v.items() if vv is not None} if isinstance(v, dict) else v) for k, v in event.items()}
         if series:
             event["recurringEventId"] = series
         self.items[event_id] = self._stamp(event)
@@ -41,7 +42,11 @@ class FakeCalendar:
             raise GoogleError("down")
         self.made += 1
         self.calls.append(("insert", body))
-        return self.add(f"hb{self.made}", body["summary"], *self._when(body))
+        day, at = self._when(body)
+        self.made_bodies = getattr(self, "made_bodies", []) + [body]
+        event = self.add(f"hb{self.made}", body["summary"], day, at)
+        event["start"], event["end"] = body["start"], body["end"]
+        return event
 
     def patch(self, calendar_id, event_id, body):
         self.calls.append(("patch", event_id, body))
@@ -102,7 +107,7 @@ class Base(StoreTest):
     def get(self, todo_id):
         with self.store.transaction() as s:
             t = s.get(Todo, todo_id)
-            return (t.title, t.due_date, t.due_time, t.status, t.archived_at is not None, t.source)
+            return (t.title, t.due_date, t.due_time, t.status, t.archived_at is not None, t.source, t.end_date, t.end_time)
 
     def links(self):
         with self.store.transaction() as s:
@@ -111,14 +116,22 @@ class Base(StoreTest):
 
 class ValuesTests(unittest.TestCase):
     def test_all_day_and_timed_events_both_ways(self):
-        self.assertEqual(event_values({"summary": " 看牙醫 ", "start": {"dateTime": "2026-12-09T06:00:00Z"}}, ZONE),
-                         ("看牙醫", date(2026, 12, 9), time(14, 0)))
-        self.assertEqual(event_values({"summary": "繳費", "start": {"date": "2026-12-09"}}, ZONE), ("繳費", date(2026, 12, 9), None))
-        body = event_body("繳費", date(2026, 12, 9), None, ZONE, "Asia/Taipei")
-        self.assertEqual((body["start"]["date"], body["end"]["date"]), ("2026-12-09", "2026-12-10"))
-        old = {"start": {"dateTime": "2026-12-09T14:00:00+08:00"}, "end": {"dateTime": "2026-12-09T15:30:00+08:00"}}
-        body = event_body("看牙醫", date(2026, 12, 10), time(9, 0), ZONE, "Asia/Taipei", old)
+        self.assertEqual(event_values({"summary": " 看牙醫 ", "start": {"dateTime": "2026-12-09T06:00:00Z"},
+                                       "end": {"dateTime": "2026-12-09T08:00:00Z"}}, ZONE),
+                         ("看牙醫", date(2026, 12, 9), time(14, 0), None, time(16, 0)))
+        self.assertEqual(event_values({"summary": "繳費", "start": {"date": "2026-12-09"}, "end": {"date": "2026-12-10"}}, ZONE),
+                         ("繳費", date(2026, 12, 9), None, None, None))
+        self.assertEqual(event_values({"summary": "出差", "start": {"date": "2026-12-24"}, "end": {"date": "2026-12-27"}}, ZONE),
+                         ("出差", date(2026, 12, 24), None, date(2026, 12, 26), None))
+        self.assertEqual(event_values({"summary": "夜車", "start": {"dateTime": "2026-12-09T22:00:00+08:00"},
+                                       "end": {"dateTime": "2026-12-10T06:00:00+08:00"}}, ZONE),
+                         ("夜車", date(2026, 12, 9), time(22, 0), date(2026, 12, 10), time(6, 0)))
+        body = event_body("出差", date(2026, 12, 24), None, date(2026, 12, 26), None, ZONE, "Asia/Taipei")
+        self.assertEqual((body["start"]["date"], body["end"]["date"]), ("2026-12-24", "2026-12-27"))
+        body = event_body("看牙醫", date(2026, 12, 10), time(9, 0), None, time(10, 30), ZONE, "Asia/Taipei")
         self.assertEqual((body["start"]["dateTime"], body["end"]["dateTime"]), ("2026-12-10T09:00:00+08:00", "2026-12-10T10:30:00+08:00"))
+        body = event_body("看牙醫", date(2026, 12, 10), time(9, 0), None, None, ZONE, "Asia/Taipei")
+        self.assertEqual(body["end"]["dateTime"], "2026-12-10T09:30:00+08:00")
 
 
 class SyncTests(Base):
@@ -139,7 +152,7 @@ class SyncTests(Base):
         self.cal.add("g1", "看牙醫", date(2026, 12, 9), time(14, 0))
         self.sync.run()
         todo_id = self.links()["g1"]
-        self.assertEqual(self.get(todo_id), ("看牙醫", date(2026, 12, 9), time(14, 0), "open", False, "google"))
+        self.assertEqual(self.get(todo_id), ("看牙醫", date(2026, 12, 9), time(14, 0), "open", False, "google", None, time(14, 30)))
         with self.store.transaction() as s:
             self.assertEqual(s.get(Todo, todo_id).visibility, "private")
         self.later()
@@ -158,6 +171,35 @@ class SyncTests(Base):
         self.cal.patch("cal1", "hb1", {"summary": "剪頭髮（改）"})    # changed in Google
         self.sync.run()
         self.assertEqual(self.get(mine)[0], "剪頭髮（改）")
+
+    def test_ends_go_both_ways_and_a_to_do_without_one_stays_without(self):
+        plain = self.todo("繳電費", at=time(20, 0))
+        meeting = self.todo("會議", at=time(14, 0), end_time=time(16, 0))
+        trip = self.todo("出差", end_date=TODAY + timedelta(days=2))
+        self.sync.run()
+        bodies = {b["summary"]: b for b in self.cal.made_bodies}
+        self.assertEqual(bodies["會議"]["end"]["dateTime"], "2026-12-02T16:00:00+08:00")
+        self.assertEqual(bodies["出差"]["end"]["date"], "2026-12-05")
+        self.assertEqual(bodies["繳電費"]["end"]["dateTime"], "2026-12-02T20:30:00+08:00")
+        self.later()
+        self.sync.run()
+        self.assertEqual(self.get(plain)[6:], (None, None))             # the half hour did not become an end
+        self.assertEqual(self.get(meeting)[6:], (None, time(16, 0)))
+        self.assertEqual(self.get(trip)[6:], (TODAY + timedelta(days=2), None))
+        events = {e["summary"]: i for i, e in self.cal.items.items()}
+        self.later()
+        self.cal.patch("cal1", events["會議"], {"end": {"dateTime": "2026-12-02T17:00:00+08:00"}})   # longer in Google
+        self.sync.run()
+        self.assertEqual(self.get(meeting)[7], time(17, 0))
+        self.later()
+        with self.store.transaction() as s:
+            t = s.get(Todo, meeting)
+            t.end_time, t.updated_at = None, self.now                   # the end removed in HB
+        self.sync.run()
+        self.assertEqual(self.cal.items[events["會議"]]["end"]["dateTime"], "2026-12-02T14:30:00+08:00")
+        self.later()
+        self.sync.run()
+        self.assertEqual(self.get(meeting)[6:], (None, None))           # and it stays removed
 
     def test_both_changed_the_later_wins(self):
         mine = self.todo("買菜")
