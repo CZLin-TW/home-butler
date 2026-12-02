@@ -21,7 +21,8 @@ from datetime import timedelta
 from homebutler.assistant import actions, context
 from homebutler.assistant.pipeline import TRUTHFUL, WEEKDAY, coerce, nest_schedule
 from homebutler.assistant.prompt import ARG_KEY_TYPES
-from homebutler.assistant.tool_prompt import CALENDAR_TOOLS, DEHUMIDIFIER_TOOLS, NOTION_TOOLS, TOOL_CONTEXT, TOOL_RULES, TOOLS
+from homebutler.assistant.tool_prompt import (CALENDAR_TOOLS, DEHUMIDIFIER_TOOLS, LEAVE_TOOLS, NOTION_TOOLS, TOOL_CONTEXT, TOOL_RULES,
+                                              TOOLS)
 from homebutler.domain import conversation, memory
 
 log = logging.getLogger("homebutler.assistant")
@@ -37,17 +38,20 @@ CACHE = {"type": "ephemeral", "ttl": "1h"}
 DEVICE_KINDS = {"control_ac": ("ac", "空調"), "control_ir": ("ir", "IR 設備"), "control_dehumidifier": (None, "除濕機")}
 TYPES = {"str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": "number"}, "bool": {"type": "boolean"},
          "intlist": {"type": "array", "items": {"type": "integer"}}}
-ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str", "end_date": "str", "end_time": "str", "no_end": "bool"}
+ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str", "end_date": "str", "end_time": "str", "no_end": "bool",
+             "action": "str", "start_time": "str"}
 FAILED = "抱歉，系統暫時出了點問題，請稍後再試。"
 NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎？"
+VERBATIM = {"request_leave", "confirm_leave"}      # their result is the reply, word for word
 REFUSED = "抱歉，這個要求我沒辦法處理，可以換個說法再試一次。"     # the model's safety check declined
 
 
-def tool_definitions(with_dehumidifier: bool, with_calendar: bool = False, with_notion: bool = False) -> list[dict]:
+def tool_definitions(with_dehumidifier: bool, with_calendar: bool = False, with_notion: bool = False,
+                     with_leave: bool = False) -> list[dict]:
     found = []
     for name, description, arguments in TOOLS:
         if ((name in DEHUMIDIFIER_TOOLS and not with_dehumidifier) or (name in CALENDAR_TOOLS and not with_calendar)
-                or (name in NOTION_TOOLS and not with_notion)):
+                or (name in NOTION_TOOLS and not with_notion) or (name in LEAVE_TOOLS and not with_leave)):
             continue
         found.append({"name": name, "description": description,
                       "input_schema": {"type": "object", "properties": {a: dict(TYPES[ARG_TYPES[a]]) for a in arguments}}})
@@ -133,6 +137,18 @@ class ToolButler:
             if name == "unlink_google_calendar":
                 return accounts.unlink(turn.member_id)
             return f"🔗 請在 15 分鐘內打開這個連結登入 Google 並同意：\n{accounts.start(turn.member_id)}"
+        if name in LEAVE_TOOLS:
+            desk = self.services.leave_desk
+            if desk is None:
+                return "❌ 公司休假功能沒有開啟"
+            if name == "my_leave":
+                return desk.listing(turn.member_id, turn.local.date())
+            if name == "confirm_leave":
+                return desk.confirm(turn.member_id, turn.serial)
+            if data.get("action") not in ("add", "cancel"):
+                return "❌ action 要是 add 或 cancel"
+            return desk.propose(turn.member_id, turn.serial, data["action"], data.get("date"), data.get("start_time"),
+                                data.get("end_time"), data.get("end_date"))
         if name in NOTION_TOOLS:
             link = self.services.notion_link
             if link is None:
@@ -163,11 +179,12 @@ class ToolButler:
         """Never raises; the reply is always something to show."""
         started = self.clock()
         system, history = self.system(turn)
+        has_notion = self.services.notion_link is not None and self._has_notion(turn)
         tools = tool_definitions("control_dehumidifier" in self.services.extra_actions, self.services.accounts is not None,
-                                 self.services.notion_link is not None and self._has_notion(turn))
+                                 has_notion, has_notion and self.services.leave_desk is not None)
         messages = history + [{"role": "user", "content": text}]
         sent, results, must_show, notes = set(), [], [], []
-        reply, finished, requests = "", False, 0
+        reply, finished, requests, verbatim = "", False, 0, []
         for _ in range(ROUNDS):
             left = SECONDS - (self.clock() - started)
             if left <= 5:
@@ -191,7 +208,9 @@ class ToolButler:
                 result = self.run(turn, call.name, call.input, sent)
                 results.append(result)
                 stripped = result.lstrip()
-                if stripped.startswith(("❌", "🔗")) or (call.name in TRUTHFUL and not stripped.startswith("✅")):
+                if call.name in VERBATIM:
+                    verbatim.append(result)
+                elif stripped.startswith(("❌", "🔗")) or (call.name in TRUTHFUL and not stripped.startswith("✅")):
                     must_show.append(result)
                 if call.name in ("remember", "forget") and stripped.startswith("✅ 已"):
                     notes.append(f"（{stripped[2:]}）")
@@ -202,6 +221,8 @@ class ToolButler:
         log.info("butler used %d request(s) in %.1fs%s", requests, self.clock() - started, "" if finished else " (stopped)")
         if not finished:
             return self._unfinished(results, must_show, notes, "⏱️ 處理時間太長，先停在這裡。")
+        if verbatim:                        # leave previews and writes: the code's words, never a paraphrase
+            return self._compose("\n".join(verbatim), must_show, notes)
         return self._compose(reply or ("\n".join(results) if results else NOT_UNDERSTOOD), must_show, notes)
 
     @staticmethod

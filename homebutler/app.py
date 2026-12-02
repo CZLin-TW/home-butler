@@ -180,6 +180,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         app.state.notion_link = NotionLink(store, NotionMCP(settings.public_url, httpx.Client()), settings.account_key,
                                            getattr(app.state, "line", None))
         app.state.butler_services.notion_link = app.state.notion_link
+        if settings.notion_leave_source:
+            from homebutler.domain.leave_desk import LeaveDesk
+            app.state.butler_services.leave_desk = LeaveDesk(app.state.notion_link, settings.notion_leave_source,
+                                                             settings.notion_leave_template, zone, app.state.notion_read)
         jobs.add("notion_link", 3600, app.state.notion_link.remind_expiring)
         # A change to someone's to-dos goes to their Google calendar a moment later, not at the next minute.
         store.revisions.listen(lambda kinds, members: calendar_sync.nudge(members) if "todos" in kinds else None)

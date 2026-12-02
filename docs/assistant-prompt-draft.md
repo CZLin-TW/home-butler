@@ -139,3 +139,4 @@
 - 待辦的結束（使用者 2026-12-02 同意的功能）：add_todo 加 end_time、end_date；modify_todo 加 end_time、end_date、no_end（說明見 `tool_prompt.py`）。
 - 重複待辦的結束時間：add_recurring_todo 加 end_time、modify_recurring_todo 加 end_time、no_end（並註明 end_date 是整個週期停止的日期）。
 - 新工具 `no_leave_needed`（使用者說某行程不用請假，每晚的休假提醒不再列它）。
+- Notion：`link_notion`、`unlink_notion`、`my_leave`、`request_leave`、`confirm_leave`（只給有 Notion 資料庫的人；後兩者的回覆是程式原文）。

@@ -107,6 +107,14 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - 算在內的行程：有時間的（沒結束算 30 分鐘），或沒時間但跨好幾天的；只有一天又沒時間的是任務，不算。上班時間平日 09:00–18:00（使用者確認）。
 - 休假要蓋住行程在上班時間的整段才算有請假。成員說「○○不用請假」（`no_leave_needed`，待辦的 `leave_ok`，遷移 `0018`）就不再列。
 
+## 經 Notion MCP 寫公司休假（2026-12-03）
+
+只有本人、只寫休假；讀取一律走只讀整合（MCP 讀不到公式）。
+- `integrations/notion_mcp.py`：不用 MCP SDK，直接打 HTTPS（2026-07-28 無狀態協定、PKCE、`resource` 參數）。HB 跟 Notion 註冊一次、client id 存 `system_state`（再註冊會讓舊授權失效）。
+- `domain/notion_link.py`：LINE「連結 Notion」，用公司帳號登入；token 加密存放，**更新一次只做一個**（Notion 每次更新都換掉 refresh token，用到舊的會撤銷整個授權）；180 天上限前一週 LINE 提醒一次；被拒就標失效、LINE 通知一次。
+- `domain/leave_desk.py`：`request_leave` 只產生預覽，`confirm_leave` 才寫，而且**只寫預覽的那一筆、只能在下一則訊息**（`Turn.serial`）；兩者的回覆都是程式原文，不讓模型改寫。寫法照公司慣例：標題「休假」、類型「個人休假」、person 本人、Date 不帶時間＝整天，半天帶 `+08:00` 的時間，套「休假」範本；寫完立刻讀回來比對時間。取消是移到 Notion 垃圾桶（可還原）。
+- 環境變數：`NOTION_LEAVE_SOURCE`（行事曆的 data source，`collection://` 那串）、`NOTION_LEAVE_TEMPLATE`（「休假」範本 id，選填）。**不寫進程式**，因為它們識別公司的工作區。沒設就沒有休假工具。
+
 ## 同步：版本號＋通知＋定時對帳（2026-12-02 使用者同意）
 
 整個系統的同步統一用一個做法，不要各處另做一套：

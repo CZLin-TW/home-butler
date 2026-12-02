@@ -81,6 +81,10 @@ class Settings:
     google_client_secret: str = field(default="", repr=False)
     public_url: str = ""
     account_key: str = field(default="", repr=False)
+    # The company calendar's Notion data source (collection id) and its 休假 template, for writing leave over
+    # MCP. Kept here, not in the public code, because they identify the company's workspace.
+    notion_leave_source: str = ""
+    notion_leave_template: str = ""
     # Where the Dashboard runs: the system's version number is read from it (the butler can tell it).
     dashboard_url: str = ""
     weather_api_key: str = field(default="", repr=False)      # 中央氣象署 open data
@@ -135,6 +139,8 @@ class Settings:
             google_client_secret=_text(env, "GOOGLE_OAUTH_CLIENT_SECRET"),
             public_url=_text(env, "PUBLIC_URL").rstrip("/"),
             account_key=_text(env, "ACCOUNT_KEY"),
+            notion_leave_source=_text(env, "NOTION_LEAVE_SOURCE").removeprefix("collection://"),
+            notion_leave_template=_text(env, "NOTION_LEAVE_TEMPLATE"),
             dashboard_url=_text(env, "DASHBOARD_URL").rstrip("/"),
             weather_api_key=_text(env, "CWA_API_KEY"),
             daily_push_hour=_int(env, "DAILY_PUSH_HOUR", cls.daily_push_hour, 0, 23),

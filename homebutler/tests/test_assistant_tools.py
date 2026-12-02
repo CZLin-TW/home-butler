@@ -8,7 +8,7 @@ from homebutler.assistant.tools import ToolButler
 from homebutler.domain import memory
 from homebutler.integrations.line import LineError
 from homebutler.store.models import FoodItem, Member, MemberMemory
-from homebutler.tests.test_assistant import Base, FakeLine
+from homebutler.tests.test_assistant import NOW, ZONE as ZONE_FOR_TESTS, Base, FakeLine
 
 
 def use(_tool, _id="t1", **arguments):
@@ -151,6 +151,24 @@ class ToolButlerTests(ToolBase):
         from homebutler.store.models import TodoTemplate
         with self.store.transaction() as s:
             self.assertEqual(s.query(TodoTemplate).one().end_time.strftime("%H:%M"), "10:00")
+
+    def test_leave_is_previewed_word_for_word_and_written_on_the_next_message(self):
+        from homebutler.domain.leave_desk import LeaveDesk
+        from homebutler.tests.test_leave_desk import Link
+        link = Link()
+        self.services.notion_link = link
+        self.services.leave_desk = LeaveDesk(link, "source-1", "", ZONE_FOR_TESTS, {}, clock=lambda: NOW)
+        self.tool_claude.steps = [step(say("你好"))]
+        self.say("你好")
+        self.assertNotIn("request_leave", [t["name"] for t in self.tool_claude.requests[-1][1]])   # no Notion database yet
+        with self.store.transaction() as s:
+            s.get(Member, self.dad).notion_database_id = "db1"
+        self.tool_claude.steps = [step(use("request_leave", action="add", date="2026-10-28")), step(say("我幫你請好了！")),
+                                  step(use("confirm_leave")), step(say("好了"))]
+        self.assertEqual(self.say("下週三請假"), "📝 要在公司行事曆加上：休假 10/28（三） 整天（人員：你）嗎？回「好」我就寫進去。")
+        self.assertEqual(link.calls, [])
+        self.assertEqual(self.say("好"), "✅ 已寫進公司行事曆：休假 10/28（三） 整天")
+        self.assertEqual(link.calls[0][0], "notion-create-pages")
 
     def test_failures_are_shown_in_the_handlers_words(self):
         self.tool_claude.steps = [step(use("delete_food", name="蛋")), step(say("已劃掉"))]

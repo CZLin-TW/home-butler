@@ -156,8 +156,15 @@ TOOLS = [
     ("link_notion", "使用者要連結（或重新連結）公司的 Notion 時用（之後才能幫他寫休假），無參數。回傳一個 15 分鐘內有效的登入連結，"
                     "回覆時原樣附上，不要改寫連結", []),
     ("unlink_notion", "使用者要取消 Notion 的連結時用，無參數", []),
+    ("my_leave", "列出使用者接下來在公司行事曆上的休假，無參數", []),
+    ("request_leave", "使用者要請假或取消休假時用。只產生預覽，不會寫入；把回傳的預覽原樣告訴使用者，等他同意。"
+                      "action(add=請假/cancel=取消休假), date(YYYY-MM-DD), 選填 start_time、end_time(HH:MM，請半天才填，同一天), "
+                      "end_date(YYYY-MM-DD，連續好幾天整天請假時填最後一天)", ["action", "date", "start_time", "end_time", "end_date"]),
+    ("confirm_leave", "使用者看過休假預覽、明確同意（例如「好」「確定」）時用，無參數。把預覽的那一筆寫進公司行事曆或取消；"
+                      "使用者沒有明確同意時不要用", []),
 ]
 
 DEHUMIDIFIER_TOOLS = {"control_dehumidifier", "query_dehumidifier", "set_dehumidifier_auto"}
 CALENDAR_TOOLS = {"link_google_calendar", "unlink_google_calendar"}
 NOTION_TOOLS = {"link_notion", "unlink_notion"}
+LEAVE_TOOLS = {"my_leave", "request_leave", "confirm_leave"}

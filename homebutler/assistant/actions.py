@@ -7,6 +7,7 @@ module those actions answer that the feature is not available.
 """
 from __future__ import annotations
 
+import itertools
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
@@ -35,6 +36,10 @@ class Services:
     clock: callable = utcnow
     accounts: object = None        # domain/accounts.py when Google Calendar sync is on
     notion_link: object = None     # domain/notion_link.py (writing the member's own leave), same condition
+    leave_desk: object = None      # domain/leave_desk.py, when NOTION_LEAVE_SOURCE is set too
+
+
+_SERIALS = itertools.count(1)
 
 
 @dataclass
@@ -43,6 +48,7 @@ class Turn:
     member_id: int
     member_name: str
     notices: list = field(default_factory=list)       # (line_user_id, text) to push once the turn is done
+    serial: int = field(default_factory=lambda: next(_SERIALS))   # tells one message from the next
     tool_log: str = ""                                 # what the tool-based butler ran, saved with the reply
 
     @property

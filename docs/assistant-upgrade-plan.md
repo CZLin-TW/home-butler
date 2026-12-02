@@ -207,6 +207,9 @@ HB 的 LINE 提醒照舊。Google 日曆自己也可能對「待辦」日曆的�
 - **公司規定**：這種用法是 HB 在雲端長期替使用者保管公司帳號的授權，不是使用者每次自己在 App 裡操作。
   動工前請使用者確認公司同意的範圍包含這種用法。
 
+**進度（2026-12-03）**：每晚對照（`4c7c5ea`）已上線；經 MCP 寫休假的程式寫完（見 `AGENTS.md`「經 Notion MCP 寫公司休假」）。
+MCP 的寫入格式由使用者在 Claude 的 Notion 連接器讀 `tools/list` 與一筆真實休假確認：data source 當 parent、Date 拆成 `date:Date:start/end/is_datetime`、person 是 `user://<id>` 陣列、範本用 `template_id`、刪除要 `user_confirmed: true`（移到垃圾桶）。
+
 ### 公司休假資料庫（2026-12-02 經 Claude 的 Notion 連接器查到）
 
 - 使用者用公司帳號連 Notion 官方 MCP 成功，公司沒擋（管理員說沒有特別限制）。HB 之後是另一個 MCP 用戶端，第一次連結時才確認得了。
