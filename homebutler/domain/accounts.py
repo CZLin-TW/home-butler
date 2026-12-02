@@ -115,6 +115,27 @@ class Accounts:
             rows = s.scalars(select(ExternalAccount).where(ExternalAccount.provider == GOOGLE, ExternalAccount.status == "linked"))
             return [(a.member_id, a.data["calendar_id"]) for a in rows if (a.data or {}).get("calendar_id")]
 
+    def own_calendar(self, member_id: int, key: str, name: str) -> str:
+        """Another calendar HB keeps for the member (the Notion copy): made the first time, its id kept in
+        the account's data under `key`. Raises like any calendar call."""
+        with self.store.transaction() as s:
+            account = s.scalar(select(ExternalAccount).where(ExternalAccount.member_id == member_id, ExternalAccount.provider == GOOGLE))
+            found = (account.data or {}).get(key)
+        if found:
+            return found
+        made = self.calendar(member_id).create_calendar(name, self.zone_name)
+        with self.store.transaction() as s:
+            account = s.scalar(select(ExternalAccount).where(ExternalAccount.member_id == member_id, ExternalAccount.provider == GOOGLE))
+            account.data = {**(account.data or {}), key: made}
+        return made
+
+    def forget_calendar(self, member_id: int, key: str) -> None:
+        """The calendar under `key` is gone (deleted in Google): the next run makes a new one."""
+        with self.store.transaction() as s:
+            account = s.scalar(select(ExternalAccount).where(ExternalAccount.member_id == member_id, ExternalAccount.provider == GOOGLE))
+            if account is not None:
+                account.data = {k: v for k, v in (account.data or {}).items() if k != key}
+
     def calendar(self, member_id: int) -> Calendar:
         return Calendar(lambda: self.token(member_id), self.http)
 

@@ -96,14 +96,16 @@ class Notion:
         self.token = token
         self.client = client or httpx.Client(timeout=15)
 
-    def upcoming(self, database_id: str, filters: str, today: date) -> list[Event] | None:
+    def _items(self, database_id: str, since: date) -> list[dict] | None:
+        """Every page dated on or after `since`, as {property: value} plus _page_id and _url; None when the
+        query did not succeed."""
         if not self.token or not database_id:
             return None
         headers = {"Authorization": "Bearer " + self.token, "Notion-Version": VERSION}
         pages, cursor = [], None
         try:
             while True:
-                body = {"page_size": 100, "filter": {"property": "Date", "date": {"on_or_after": today.isoformat()}}}
+                body = {"page_size": 100, "filter": {"property": "Date", "date": {"on_or_after": since.isoformat()}}}
                 if cursor:
                     body["start_cursor"] = cursor
                 reply = self.client.post(f"{BASE}/databases/{database_id}/query", headers=headers, json=body)
@@ -118,11 +120,20 @@ class Notion:
         except (httpx.HTTPError, ValueError):
             log.warning("Notion query failed (network)")
             return None
-        wanted = parse_filters(filters)
-        events = []
+        items = []
         for page in pages:
             item = {key: _value(prop) for key, prop in page.get("properties", {}).items()}
-            item["_page_id"] = str(page.get("id") or "")
+            item["_page_id"], item["_url"] = str(page.get("id") or ""), str(page.get("url") or "")
+            items.append(item)
+        return items
+
+    def upcoming(self, database_id: str, filters: str, today: date) -> list[Event] | None:
+        items = self._items(database_id, today)
+        if items is None:
+            return None
+        wanted = parse_filters(filters)
+        events = []
+        for item in items:
             if not matches(item, wanted):
                 continue
             span = item.get("Date") if isinstance(item.get("Date"), dict) else {}
@@ -133,3 +144,21 @@ class Notion:
             if event is not None:
                 events.append(event)
         return sorted(events, key=lambda e: (e.due_date, e.due_time or datetime.min.time()))
+
+    def calendar_items(self, database_id: str, filters: str, since: date) -> list[dict] | None:
+        """For the member's 「Notion（唯讀）」 calendar: the same filter without its exclusions (「!」), so
+        what the to-dos leave out on purpose (their leave) is shown too. {"page_id", "title", "start", "end",
+        "url"}, start/end as Notion gives them (a date, or a date and time with its offset)."""
+        items = self._items(database_id, since)
+        if items is None:
+            return None
+        wanted = [(key, value) for key, value in parse_filters(filters) if not value.startswith("!")]
+        found = []
+        for item in items:
+            span = item.get("Date") if isinstance(item.get("Date"), dict) else {}
+            last = _day(span.get("end")) or _day(span.get("start"))
+            if not matches(item, wanted) or not item.get("Event") or not item["_page_id"] or last is None or last < since:
+                continue
+            found.append({"page_id": item["_page_id"], "title": item["Event"], "start": span["start"], "end": span.get("end"),
+                          "url": item["_url"]})
+        return found
