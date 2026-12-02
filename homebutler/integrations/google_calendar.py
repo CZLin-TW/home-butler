@@ -16,6 +16,7 @@ REVOKE = "https://oauth2.googleapis.com/revoke"
 API = "https://www.googleapis.com/calendar/v3"
 SCOPE = "https://www.googleapis.com/auth/calendar.app.created"
 CALLBACK_PATH = "/v2/oauth/google/callback"
+NOTIFY_PATH = "/v2/google/notify"            # where Google says a watched calendar changed
 
 
 class GoogleError(RuntimeError):
@@ -116,6 +117,15 @@ class Calendar:
 
     def delete(self, calendar_id: str, event_id: str) -> None:
         self._call("DELETE", f"/calendars/{_quote(calendar_id)}/events/{_quote(event_id)}", missing_ok=True)
+
+    def watch(self, calendar_id: str, channel_id: str, address: str, token: str, seconds: int) -> dict:
+        """Ask Google to say when this calendar's events change. {"id", "resourceId", "expiration" (ms)}."""
+        return self._call("POST", f"/calendars/{_quote(calendar_id)}/events/watch",
+                          body={"id": channel_id, "type": "web_hook", "address": address, "token": token,
+                                "params": {"ttl": str(seconds)}})
+
+    def stop(self, channel_id: str, resource_id: str) -> None:
+        self._call("POST", "/channels/stop", body={"id": channel_id, "resourceId": resource_id}, missing_ok=True)
 
 
 def _quote(value: str) -> str:

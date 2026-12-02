@@ -1,7 +1,8 @@
 """Two-way sync between a member's to-dos and their 「待辦」 Google calendar (docs/assistant-upgrade-plan.md §4).
 
-Right after a member's to-dos change in HB (`nudge`, from store/revisions.py), and every minute as a check,
-per linked member, the whole calendar window (a week back to four months ahead, recurring
+Right after a member's to-dos change in HB (`nudge`, from store/revisions.py), right after Google says their
+calendar changed (also `nudge`, api/oauth.py), and as a regular check (every minute; every 10 minutes for a
+member whose calendar Google is watching, since notices can be lost), per linked member, the whole calendar window (a week back to four months ahead, recurring
 events as instances) is read and compared with the links:
 
 - A linked pair: whichever side changed since the last sync wins (both changed: the later change wins);
@@ -103,6 +104,7 @@ class CalendarSync:
     just changed in HB), done a moment later in a background thread so several changes go together. One sync
     at a time: the regular pass and a nudge never overlap. A sync's own changes to to-dos do not nudge."""
     DELAY = 2.0
+    WATCHED_CHECK = timedelta(minutes=10)   # a member Google tells us about: the regular pass only every 10 minutes
 
     def __init__(self, store, accounts, zone: tzinfo, zone_name: str, clock=utcnow, wait=threading.Event().wait):
         self.store, self.accounts, self.zone, self.zone_name, self.clock = store, accounts, zone, zone_name, clock
@@ -110,6 +112,7 @@ class CalendarSync:
         self.inside = threading.local()
         self.waiting, self.wake = set(), threading.Event()
         self.waiting_lock, self.worker, self.wait = threading.Lock(), None, wait
+        self.last_synced = {}                                  # member id → when they were last synced
 
     def nudge(self, members) -> None:
         if getattr(self.inside, "syncing", False) or not members:
@@ -141,9 +144,13 @@ class CalendarSync:
 
     def _run(self, only) -> dict:
         totals = {}
+        now = self.clock()
         for member_id, calendar_id in self.accounts.linked():
             if only is not None and member_id not in only:
                 continue
+            if only is None and self._watched(member_id) and now - self.last_synced.get(member_id, now - self.WATCHED_CHECK) < self.WATCHED_CHECK:
+                continue                                       # Google tells us when it changes; this pass is only a check
+            self.last_synced[member_id] = now
             try:
                 found = self.sync(member_id, calendar_id)
             except GoogleAuthError:
@@ -157,6 +164,10 @@ class CalendarSync:
         if any(totals.values()):
             log.info("calendar sync: %s", totals)
         return totals
+
+    def _watched(self, member_id: int) -> bool:
+        is_watched = getattr(self.accounts, "is_watched", None)
+        return bool(is_watched and is_watched(member_id))
 
     def sync(self, member_id: int, calendar_id: str) -> dict:
         cal = self.accounts.calendar(member_id)

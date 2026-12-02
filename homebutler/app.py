@@ -164,12 +164,15 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         from homebutler.domain.todos.calendar import CalendarSync
         from homebutler.integrations.google_calendar import GoogleOAuth
         google_http = httpx.Client()
+        from homebutler.integrations.google_calendar import NOTIFY_PATH
         app.state.accounts = Accounts(store, GoogleOAuth(settings.google_client_id, settings.google_client_secret, settings.public_url,
                                                          google_http),
-                                      settings.account_key, settings.timezone, google_http, getattr(app.state, "line", None))
+                                      settings.account_key, settings.timezone, google_http, getattr(app.state, "line", None),
+                                      notify_address=settings.public_url + NOTIFY_PATH)
         app.state.butler_services.accounts = app.state.accounts
-        calendar_sync = CalendarSync(store, app.state.accounts, zone, settings.timezone)
+        calendar_sync = app.state.calendar_sync = CalendarSync(store, app.state.accounts, zone, settings.timezone)
         jobs.add("calendar_sync", 60, calendar_sync.run)
+        jobs.add("calendar_watch", 3600, app.state.accounts.keep_watching)   # Google's watches last a week; renewed a day early
         # A change to someone's to-dos goes to their Google calendar a moment later, not at the next minute.
         store.revisions.listen(lambda kinds, members: calendar_sync.nudge(members) if "todos" in kinds else None)
     _background_jobs(app, jobs, settings, store, link, commands, zone)

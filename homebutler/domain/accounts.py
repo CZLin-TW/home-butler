@@ -23,6 +23,7 @@ log = logging.getLogger("homebutler.accounts")
 
 GOOGLE = "google"
 LINK_MINUTES = 15
+WATCH_SECONDS = 7 * 24 * 3600           # Google's default and what it gives a calendar watch
 CALENDAR_NAME = "待辦"
 BROKEN_NOTICE = "⚠️ Google 日曆的連結失效了（可能在 Google 那邊取消了授權），待辦暫停同步。跟我說「連結 Google 日曆」就能重新連結。"
 
@@ -32,9 +33,10 @@ def _hash(state: str) -> str:
 
 
 class Accounts:
-    def __init__(self, store, oauth, key: str, zone_name: str, http, messenger=None, clock=utcnow):
+    def __init__(self, store, oauth, key: str, zone_name: str, http, messenger=None, clock=utcnow, notify_address: str = ""):
         from cryptography.fernet import Fernet
         self.store, self.oauth, self.zone_name, self.http, self.messenger, self.clock = store, oauth, zone_name, http, messenger, clock
+        self.notify_address = notify_address      # where Google tells HB a calendar changed; empty: no watches
         self.fernet = Fernet(key.encode())
         self.lock = threading.Lock()
 
@@ -89,9 +91,11 @@ class Accounts:
         with self.store.transaction() as s:
             account = s.scalar(select(ExternalAccount).where(ExternalAccount.member_id == member_id, ExternalAccount.provider == GOOGLE))
             account.data = {**(account.data or {}), "calendar_id": calendar_id}
+        self.keep_watching()                              # changes in Google reach HB in seconds from now on
         return True, "✅ 已連結 Google 日曆。之後放在「待辦」日曆的行程會出現在待辦，HB 的待辦也會出現在「待辦」日曆。可以回 LINE 了。"
 
     def unlink(self, member_id: int) -> str:
+        self.stop_watch(member_id)
         with self.lock, self.store.transaction() as s:
             account = s.scalar(select(ExternalAccount).where(ExternalAccount.member_id == member_id, ExternalAccount.provider == GOOGLE))
             if account is None or account.status == "unlinked":
@@ -135,6 +139,70 @@ class Accounts:
             account = s.scalar(select(ExternalAccount).where(ExternalAccount.member_id == member_id, ExternalAccount.provider == GOOGLE))
             if account is not None:
                 account.data = {k: v for k, v in (account.data or {}).items() if k != key}
+
+    # ── Google telling HB a calendar changed ─────────────────────────────────
+
+    def _account(self, s, member_id):
+        return s.scalar(select(ExternalAccount).where(ExternalAccount.member_id == member_id, ExternalAccount.provider == GOOGLE))
+
+    def keep_watching(self) -> int:
+        """Every linked member's 「待辦」 calendar has a live watch: a new one when there is none or it ends
+        within a day (Google never renews them; they last a week). Returns how many were made."""
+        if not self.notify_address:
+            return 0
+        made = 0
+        soon = (self.clock() + timedelta(days=1)).timestamp() * 1000
+        for member_id, calendar_id in self.linked():
+            with self.store.transaction() as s:
+                old = dict((self._account(s, member_id).data or {}).get("watch") or {})
+            if old and old.get("expires", 0) > soon:
+                continue
+            token, channel = secrets.token_urlsafe(24), secrets.token_hex(16)
+            try:
+                found = self.calendar(member_id).watch(calendar_id, channel, self.notify_address, token, WATCH_SECONDS)
+            except GoogleError as error:
+                log.warning("a calendar watch could not be made (%s); the regular check carries on", error)
+                continue
+            with self.store.transaction() as s:
+                account = self._account(s, member_id)
+                account.data = {**(account.data or {}), "watch": {"id": channel, "resource": found.get("resourceId", ""),
+                                                                  "token": _hash(token), "expires": int(found.get("expiration") or 0)}}
+            made += 1
+            if old.get("id"):
+                self._stop(member_id, old)
+        return made
+
+    def watcher(self, channel_id: str, token: str) -> int | None:
+        """The member whose watch this notice is for, when it is one of ours and the token matches."""
+        with self.store.transaction() as s:
+            for account in s.scalars(select(ExternalAccount).where(ExternalAccount.provider == GOOGLE,
+                                                                   ExternalAccount.status == "linked")):
+                watch = (account.data or {}).get("watch") or {}
+                if watch.get("id") == channel_id and secrets.compare_digest(watch.get("token", ""), _hash(token or "")):
+                    return account.member_id
+        return None
+
+    def is_watched(self, member_id: int) -> bool:
+        with self.store.transaction() as s:
+            account = self._account(s, member_id)
+            watch = ((account.data or {}).get("watch") or {}) if account else {}
+        return watch.get("expires", 0) > self.clock().timestamp() * 1000
+
+    def stop_watch(self, member_id: int) -> None:
+        with self.store.transaction() as s:
+            account = self._account(s, member_id)
+            if account is None:
+                return
+            old = dict((account.data or {}).get("watch") or {})
+            account.data = {k: v for k, v in (account.data or {}).items() if k != "watch"}
+        if old.get("id"):
+            self._stop(member_id, old)
+
+    def _stop(self, member_id: int, watch: dict) -> None:
+        try:
+            self.calendar(member_id).stop(watch["id"], watch.get("resource", ""))
+        except GoogleError:
+            pass                                          # it ends by itself within a week
 
     def calendar(self, member_id: int) -> Calendar:
         return Calendar(lambda: self.token(member_id), self.http)

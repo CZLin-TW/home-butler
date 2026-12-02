@@ -269,6 +269,18 @@ class SyncTests(Base):
         self.cal.fail.clear()
         self.assertEqual(self.sync.run()["to_google"], 1)
 
+    def test_a_watched_member_gets_the_regular_pass_every_ten_minutes_only(self):
+        self.sync.accounts.is_watched = lambda member_id: True
+        self.todo("寄信")
+        self.assertEqual(self.sync.run()["to_google"], 1)
+        self.todo("寄包裹")
+        self.later(5)
+        self.assertEqual(self.sync.run(), {})                       # watched: not yet
+        self.assertEqual(self.sync.run(only={self.me})["to_google"], 1)   # a nudge goes at once
+        self.todo("繳費")
+        self.later(11)
+        self.assertEqual(self.sync.run()["to_google"], 1)
+
     def test_a_refused_sign_in_stops_only_that_member(self):
         class Refusing(FakeCalendar):
             def events(self, *a):
@@ -282,6 +294,32 @@ try:
     HAVE_CRYPTO = True
 except ImportError:
     HAVE_CRYPTO = False
+
+
+def _stand_in_fernet():
+    """Only where `cryptography` is not installed (a local checkout): a reversible stand-in so the account
+    tests still run. CI installs the real library and uses it."""
+    import base64
+    import sys
+    import types
+
+    class Fernet:
+        def __init__(self, key):
+            self.key = key
+
+        @staticmethod
+        def generate_key():
+            return base64.urlsafe_b64encode(b"k" * 32)
+
+        def encrypt(self, data):
+            return b"sealed:" + base64.urlsafe_b64encode(data[::-1])
+
+        def decrypt(self, token):
+            return base64.urlsafe_b64decode(token[len(b"sealed:"):])[::-1]
+    module = types.ModuleType("cryptography.fernet")
+    module.Fernet = Fernet
+    sys.modules.setdefault("cryptography", types.ModuleType("cryptography"))
+    sys.modules["cryptography.fernet"] = module
 
 
 class FakeOAuth:
@@ -308,11 +346,21 @@ class FakeOAuth:
 
 
 class FakeHttpCalendar:
-    """Stands in for Calendar inside Accounts (calendar creation during linking)."""
-    made = []
+    """Stands in for Calendar inside Accounts (calendar creation during linking, watches)."""
+    made, watches, stopped = [], [], []
+    now = NOW
 
     def __init__(self, token, http):
         self.token = token
+
+    def watch(self, calendar_id, channel_id, address, token, seconds):
+        self.token()
+        FakeHttpCalendar.watches.append((calendar_id, channel_id, address, token))
+        ends = (FakeHttpCalendar.now + timedelta(seconds=seconds)).timestamp() * 1000
+        return {"id": channel_id, "resourceId": "r-" + channel_id, "expiration": str(int(ends))}
+
+    def stop(self, channel_id, resource_id):
+        FakeHttpCalendar.stopped.append(channel_id)
 
     def calendar_exists(self, calendar_id):
         return calendar_id in FakeHttpCalendar.made
@@ -331,18 +379,19 @@ class Pushes:
         self.sent.append((target, text))
 
 
-@unittest.skipUnless(HAVE_CRYPTO, "cryptography is not installed")
 class AccountTests(Base):
     def setUp(self):
         super().setUp()
+        if not HAVE_CRYPTO:
+            _stand_in_fernet()
         from cryptography.fernet import Fernet
         from homebutler.domain import accounts as module
         self.addCleanup(setattr, module, "Calendar", module.Calendar)
         module.Calendar = FakeHttpCalendar
-        FakeHttpCalendar.made = []
+        FakeHttpCalendar.made, FakeHttpCalendar.watches, FakeHttpCalendar.stopped = [], [], []
         self.oauth, self.pushes = FakeOAuth(), Pushes()
         self.accounts = module.Accounts(self.store, self.oauth, Fernet.generate_key().decode(), "Asia/Taipei", None,
-                                        self.pushes, clock=self.clock)
+                                        self.pushes, clock=self.clock, notify_address="https://hb.example/v2/google/notify")
 
     def link(self):
         url = self.accounts.start(self.me)
@@ -353,7 +402,7 @@ class AccountTests(Base):
         self.assertTrue(ok, message)
         with self.store.transaction() as s:
             account = s.scalar(select(ExternalAccount))
-            self.assertEqual((account.status, account.data), ("linked", {"calendar_id": "c1"}))
+            self.assertEqual((account.status, account.data["calendar_id"]), ("linked", "c1"))
             self.assertNotIn("refresh-1", account.refresh_token)
             self.assertEqual(s.query(OAuthState).count(), 0)
         self.assertEqual(self.accounts.linked(), [(self.me, "c1")])
@@ -391,6 +440,46 @@ class AccountTests(Base):
         self.assertTrue(self.link()[0])
         self.assertEqual(self.accounts.linked(), [(self.me, "c1")])
         self.assertEqual(FakeHttpCalendar.made, ["c1"])
+
+    def test_linking_starts_a_watch_that_is_renewed_a_day_early_and_stopped_on_unlink(self):
+        self.link()
+        self.assertEqual(len(FakeHttpCalendar.watches), 1)
+        calendar_id, channel, address, token = FakeHttpCalendar.watches[0]
+        self.assertEqual((calendar_id, address), ("c1", "https://hb.example/v2/google/notify"))
+        self.assertTrue(self.accounts.is_watched(self.me))
+        self.assertEqual(self.accounts.watcher(channel, token), self.me)
+        self.assertIsNone(self.accounts.watcher(channel, "guess"))
+        self.assertIsNone(self.accounts.watcher("other", token))
+        with self.store.transaction() as s:
+            self.assertNotIn(token, str(s.scalar(select(ExternalAccount)).data))   # only a hash is kept
+        self.assertEqual(self.accounts.keep_watching(), 0)                     # still a week to go
+        self.later(60 * 24 * 6 + 1)                                            # less than a day left
+        FakeHttpCalendar.now = self.now
+        self.assertEqual(self.accounts.keep_watching(), 1)
+        self.assertEqual(FakeHttpCalendar.stopped, [channel])                  # the old one is stopped
+        new_channel = FakeHttpCalendar.watches[-1][1]
+        self.accounts.unlink(self.me)
+        self.assertEqual(FakeHttpCalendar.stopped, [channel, new_channel])
+        self.assertFalse(self.accounts.is_watched(self.me))
+        FakeHttpCalendar.now = NOW
+
+    def test_google_notices_nudge_the_right_member(self):
+        from fastapi.testclient import TestClient
+        from homebutler.app import create_app
+        from homebutler.settings import Settings
+        self.link()
+        _, channel, _, token = FakeHttpCalendar.watches[0]
+        nudged = []
+        app = create_app(Settings(database_schema=self.schema), store=self.store, start_jobs=False)
+        app.state.accounts = self.accounts
+        app.state.calendar_sync = type("Sync", (), {"nudge": lambda self, members: nudged.append(members)})()
+        with TestClient(app) as client:
+            notice = {"X-Goog-Channel-ID": channel, "X-Goog-Channel-Token": token, "X-Goog-Resource-State": "exists"}
+            self.assertEqual(client.post("/v2/google/notify", headers={**notice, "X-Goog-Resource-State": "sync"}).status_code, 200)
+            self.assertEqual(client.post("/v2/google/notify", headers={**notice, "X-Goog-Channel-Token": "x"}).status_code, 200)
+            self.assertEqual(nudged, [])
+            self.assertEqual(client.post("/v2/google/notify", headers=notice).status_code, 200)
+        self.assertEqual(nudged, [{self.me}])
 
     def test_the_sign_in_page(self):
         from fastapi.testclient import TestClient

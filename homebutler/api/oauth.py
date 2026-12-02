@@ -1,15 +1,16 @@
-"""Where Google sends the member back after they sign in from the butler's link (domain/accounts.py).
+"""Where Google sends the member back after they sign in from the butler's link (domain/accounts.py), and where
+Google says a watched calendar changed.
 Answers with a small page in the member's language; never shows a token. Also the privacy page Google's
 consent screen links to (a published OAuth app needs one)."""
 from __future__ import annotations
 
 from html import escape
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
-from homebutler.integrations.google_calendar import CALLBACK_PATH
+from homebutler.integrations.google_calendar import CALLBACK_PATH, NOTIFY_PATH
 
 router = APIRouter()
 
@@ -39,3 +40,18 @@ PRIVACY = """家庭管家（HomeButler）是一個家庭自用的系統，只給
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy():
     return HTMLResponse(PAGE.format(message=PRIVACY))
+
+
+@router.post(NOTIFY_PATH)
+async def google_notice(request: Request, x_goog_channel_id: str = Header(default=""), x_goog_channel_token: str = Header(default=""),
+                        x_goog_resource_state: str = Header(default="")):
+    """Google saying a watched 「待辦」 calendar changed (no details: the sync reads it). Answered at once;
+    the member's sync runs a moment later in the background. Anything not ours is answered and ignored,
+    so Google does not keep retrying it."""
+    accounts, sync = getattr(request.app.state, "accounts", None), getattr(request.app.state, "calendar_sync", None)
+    if accounts is None or sync is None or x_goog_resource_state == "sync":
+        return Response(status_code=200)
+    member_id = await run_in_threadpool(accounts.watcher, x_goog_channel_id, x_goog_channel_token)
+    if member_id is not None:
+        sync.nudge({member_id})
+    return Response(status_code=200)
