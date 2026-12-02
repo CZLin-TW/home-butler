@@ -142,6 +142,11 @@ def delete_todo(turn: Turn, d: dict):
         return _done(turn, todos.complete(s, turn.member(s), day_start, **_selector(d)))
 
 
+def no_leave_needed(turn: Turn, d: dict):
+    with turn.services.store.transaction() as s:
+        return todos.leave_not_needed(s, turn.member(s), **_selector(d)).message
+
+
 def query_todo(turn: Turn, d: dict):
     with turn.services.store.transaction() as s:
         return todos.listing(todos.open_todos(s, turn.member(s)))
@@ -351,6 +356,7 @@ def _missing_module(turn: Turn, d: dict):
 HANDLERS = {
     "add_food": add_food, "delete_food": delete_food, "modify_food": modify_food, "query_food": query_food,
     "add_todo": add_todo, "modify_todo": modify_todo, "delete_todo": delete_todo, "query_todo": query_todo,
+    "no_leave_needed": no_leave_needed,
     "add_recurring_todo": add_recurring_todo, "modify_recurring_todo": modify_recurring_todo,
     "stop_recurring_todo": stop_recurring_todo, "query_recurring_todo": query_recurring_todo,
     "control_ac": control_ac, "control_ir": control_ir, "query_sensor": query_sensor, "query_devices": query_devices,

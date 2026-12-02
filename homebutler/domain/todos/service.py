@@ -317,3 +317,12 @@ def listing(todos: list[Todo]) -> str:
         return "目前沒有待辦事項"
     lines = [f"• {t.title}（{show_date(t.due_date)}{(' ' + show_span(t)) if show_span(t) else ''}）" for t in todos]
     return "待辦事項：\n" + "\n".join(lines)
+
+
+def leave_not_needed(session: Session, actor: Member | None, **selector) -> Outcome:
+    """The member says this plan needs no leave: the evening leave check stops listing it."""
+    todo, problem = _choose(session, actor, selector)
+    if todo is None:
+        return Outcome(False, problem or f"❌ 找不到「{selector.get('title') or ''}」")
+    todo.leave_ok = True
+    return Outcome(True, f"✅ 「{todo.title}」不用請假，之後不再提醒", todo)

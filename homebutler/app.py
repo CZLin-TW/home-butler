@@ -46,7 +46,7 @@ def _background_jobs(app, jobs, settings, store, link, commands, zone) -> None:
         if getattr(app.state, "accounts", None) is not None:
             from homebutler.domain.notion_calendar import NotionCalendar
             calendar = NotionCalendar(app.state.accounts, zone, settings.timezone)
-        jobs.add("notion", 120, lambda: todo_jobs.notion_sync(store, notion, zone, calendar=calendar))
+        jobs.add("notion", 120, lambda: todo_jobs.notion_sync(store, notion, zone, calendar=calendar, keep=app.state.notion_read))
     backup = None
     if settings.backup_folder:
         import httpx
@@ -138,6 +138,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         jobs.add("schedules", 60, app.state.scheduler.run)
     import asyncio
     app.state.line_locks, app.state.background = {}, set()     # one asyncio.Lock per LINE sender
+    app.state.notion_read = {}           # the Notion job's latest read per member, for the evening leave check
     if settings.line_channel_secret:
         import httpx
         from homebutler.assistant.claude import Claude
@@ -157,7 +158,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         app.state.line_bot = LineBot(butler, app.state.line, tool_butler, lambda name: "*" in chosen or name in chosen)
         from homebutler.jobs.daily import DailySummary
         jobs.add("daily_summary", 300, DailySummary(app.state.butler_services, butler.claude, app.state.line,
-                                                    settings.daily_push_hour).run)
+                                                    settings.daily_push_hour, app.state.notion_read).run)
     if settings.google_calendar:
         import httpx
         from homebutler.domain.accounts import Accounts

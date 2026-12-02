@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
+from sqlalchemy import select
+
 from homebutler.assistant import context
 from homebutler.domain import conversation, food, members, schedules, system_state
 from homebutler.domain.todos import service as todos
@@ -24,8 +26,21 @@ WEEKDAY = "一二三四五六日"
 
 
 class DailySummary:
-    def __init__(self, services, claude, line, hour: int = 21):
+    def __init__(self, services, claude, line, hour: int = 21, notion_read: dict | None = None):
+        """notion_read: {member id: (Notion items, filter)} as the Notion job last read them; members found
+        there also get the leave check (domain/todos/leave.py), added after the summary word for word."""
         self.services, self.claude, self.line, self.hour = services, claude, line, hour
+        self.notion_read = notion_read if notion_read is not None else {}
+
+    def _leave(self, s, member, local) -> str:
+        read = self.notion_read.get(member.id)
+        if read is None:
+            return ""
+        from homebutler.domain.todos import leave
+        from homebutler.store.models import Todo
+        company, holidays = leave.company_days(read[0], read[1], self.services.zone)
+        mine = s.scalars(select(Todo).where(Todo.assignee_id == member.id, Todo.status == "open", Todo.archived_at.is_(None)))
+        return leave.section(leave.gaps(list(mine), company, holidays, local.date(), self.services.zone))
 
     def run(self) -> str:
         now = self.services.clock()
@@ -77,14 +92,16 @@ class DailySummary:
         tomorrow_text = weather.for_notice("tomorrow") if weather else None
         quota = self.line.quota_left() if hasattr(self.line, "quota_left") else None
         with self.services.store.transaction() as s:
-            plans = [(m.id, m.line_user_id, context.style(m), self._facts(s, m, local, today_text, tomorrow_text))
-                     for m in members.active(s) if m.line_user_id]
+            plans = [(m.id, m.line_user_id, context.style(m), self._facts(s, m, local, today_text, tomorrow_text),
+                      self._leave(s, m, local)) for m in members.active(s) if m.line_user_id]
         sent = 0
-        for member_id, line_user_id, style, facts in plans:
-            if not facts:
+        for member_id, line_user_id, style, facts, leave_part in plans:
+            if not facts and not leave_part:
                 continue
             summary = "\n".join(facts)
-            message = self.claude.notify(summary, local.strftime("%Y-%m-%d %H:%M"), style) or summary
+            message = (self.claude.notify(summary, local.strftime("%Y-%m-%d %H:%M"), style) or summary) if facts else ""
+            if leave_part:
+                message = f"{message}\n\n{leave_part}" if message else leave_part
             if quota:
                 message += f"\n\n📊 本月推播額度：剩餘 {quota[0]}/{quota[1]} 則"
             try:

@@ -104,6 +104,8 @@ TOOLS = [
     ("delete_todo", "item, todo_id（沿用目前待辦的 ID），舊資料沒有 ID 時用 item + date_orig(YYYY-MM-DD) + time_orig(HH:MM) 定位；"
                     "date/time 不用來定位", ["item", "todo_id", "date_orig", "time_orig"]),
     ("query_todo", "無參數", []),
+    ("no_leave_needed", "使用者說某個行程不用請假時用（例如回覆每晚的休假提醒「看牙醫不用請假」）。item, todo_id（沿用目前待辦的 ID）。"
+                        "之後每晚的休假提醒不再列這筆", ["item", "todo_id"]),
     ("add_recurring_todo",
      "建立週期性待辦（系統會自動維持一筆「下一次要做的」待辦，完成後才出現再下一次）。item, recur_type（每天/每週/每月/每季/半年/每年/間隔天），"
      "選填 weekdays（每週時把「一三五」正規化成 [1,3,5]，週一=1…週日=7）, month_day（每月時 1~31）, interval_days（間隔天時，>=1）, "

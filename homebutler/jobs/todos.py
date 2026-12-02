@@ -61,7 +61,7 @@ class LightReminders:
         return flashed
 
 
-def notion_sync(store: Store, client, zone: tzinfo, now=None, calendar=None) -> dict:
+def notion_sync(store: Store, client, zone: tzinfo, now=None, calendar=None, keep: dict | None = None) -> dict:
     """Each member with a Notion database, read once (from 30 days back) outside any transaction: their
     Notion to-dos, and for a member with a linked Google account their 「Notion（唯讀）」 calendar
     (domain/notion_calendar.py, `calendar`). A member whose query failed is left exactly as they were."""
@@ -78,6 +78,8 @@ def notion_sync(store: Store, client, zone: tzinfo, now=None, calendar=None) -> 
         if items is None:
             totals["skipped"] += 1
             continue
+        if keep is not None:
+            keep[member_id] = (items, filters)               # the evening summary's leave check reads this
         with store.transaction() as session:
             from homebutler.store.models import Member
             changes = notion.apply(session, session.get(Member, member_id), upcoming_events(items, filters, today))
