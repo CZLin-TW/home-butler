@@ -62,6 +62,7 @@ def todo_view(t: Todo) -> dict:
 def template_view(t: TodoTemplate) -> dict:
     return {"id": t.id, "title": t.title, "rule": t.rule, "weekdays": list(t.weekdays or []), "month_day": t.month_day,
             "interval_days": t.interval_days, "due_time": todos.show_time(t.due_time) or None,
+            "end_time": todos.show_time(t.end_time) or None,
             "assignee": t.assignee.name if t.assignee else None, "visibility": t.visibility, "light_reminder": t.light_reminder,
             "light_area_ids": [a.id for a in t.light_areas], "start_date": t.start_date.isoformat(),
             "end_date": t.end_date.isoformat() if t.end_date else None, "summary": templates.summary(t)}
@@ -150,6 +151,7 @@ class NewTemplate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     rule: str
     due_time: str | None = None
+    end_time: str | None = None           # the end of each to-do (earlier than due_time: the next morning)
     weekdays: list[int] | None = None
     month_day: int | None = None
     interval_days: int | None = None
@@ -166,6 +168,7 @@ class TemplateChanges(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     rule: str | None = None
     due_time: str | None = None
+    end_time: str | None = None           # "" removes it
     weekdays: list[int] | None = None
     month_day: int | None = None
     interval_days: int | None = None

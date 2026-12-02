@@ -151,7 +151,7 @@ def add_recurring_todo(turn: Turn, d: dict):
     with turn.services.store.transaction() as s:
         return templates.add(s, turn.member(s), turn.local.date(), title=d.get("item"), rule=d.get("recur_type", ""),
                              due_time=d.get("time"), weekdays=d.get("weekdays"), month_day=d.get("month_day"),
-                             interval_days=d.get("interval_days"), assignee=d.get("person") or None,
+                             interval_days=d.get("interval_days"), assignee=d.get("person") or None, end_time=d.get("end_time"),
                              visibility=d.get("type") or "私人", start_date=d.get("start_date"), end_date=d.get("end_date"),
                              light_reminder=d.get("light_notify"), light_area_name=d.get("light_area")).message
 
@@ -159,7 +159,8 @@ def add_recurring_todo(turn: Turn, d: dict):
 def modify_recurring_todo(turn: Turn, d: dict):
     names = {"item_new": "title", "recur_type_new": "rule", "weekdays": "weekdays", "month_day": "month_day",
              "interval_days": "interval_days", "time": "due_time", "person": "assignee", "type": "visibility",
-             "start_date": "start_date", "end_date": "end_date", "light_notify": "light_reminder", "light_area": "light_area_name"}
+             "start_date": "start_date", "end_date": "end_date", "light_notify": "light_reminder", "light_area": "light_area_name",
+             "end_time": "end_time", "no_end": "no_end"}
     changes = {new: d[old] for old, new in names.items() if old in d}
     with turn.services.store.transaction() as s:
         return templates.modify(s, turn.member(s), turn.local.date(), changes, title=d.get("item"), rule_label=d.get("recur_type")).message

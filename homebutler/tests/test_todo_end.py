@@ -80,3 +80,34 @@ class EndRuleTests(TodoTestBase):
             notion.apply(s, self.m(s, "爸"), [event("2026-12-24", "2026-12-26")])
             todo = s.query(Todo).filter_by(external_id="p").one()
             self.assertEqual((todo.due_date, todo.end_date), (D("2026-12-24"), D("2026-12-26")))
+
+
+class RecurringEndTests(TodoTestBase):
+    def made(self, s, title):
+        return s.query(Todo).filter_by(title=title, status="open").one()
+
+    def test_each_to_do_gets_the_span_and_the_summary_shows_it(self):
+        from homebutler.domain.todos import templates
+        with self.store.transaction() as s:
+            dad = self.m(s, "爸")
+            outcome = templates.add(s, dad, D("2026-12-07"), title="週會", rule="weekly", weekdays=[1], due_time="09:00", end_time="10:00")
+            self.assertIn("每週一 09:00–10:00", outcome.message)
+            todo = self.made(s, "週會")
+            self.assertEqual((todo.due_date, todo.due_time, todo.end_date, todo.end_time), (D("2026-12-07"), time(9), None, time(10)))
+            templates.add(s, dad, D("2026-12-07"), title="夜班", rule="每天", due_time="22:00", end_time="06:00")
+            night = self.made(s, "夜班")
+            self.assertEqual((night.end_date, night.end_time), (D("2026-12-08"), time(6)))
+            self.assertIn("22:00–06:00（隔天）", templates.listing(templates.active(s, dad)))
+            bad = templates.add(s, dad, D("2026-12-07"), title="怪", rule="每天", end_time="10:00")
+            self.assertEqual(bad.message, "❌ 要先有時間才能設結束時間")
+
+    def test_moving_the_time_keeps_the_length_and_the_end_can_be_removed(self):
+        from homebutler.domain.todos import templates
+        with self.store.transaction() as s:
+            dad = self.m(s, "爸")
+            templates.add(s, dad, D("2026-12-07"), title="週會", rule="weekly", weekdays=[1], due_time="09:00", end_time="10:30")
+            templates.modify(s, dad, D("2026-12-07"), {"due_time": "14:00"}, title="週會")
+            rule = templates.active(s, dad)[0]
+            self.assertEqual((rule.due_time, rule.end_time), (time(14), time(15, 30)))
+            templates.modify(s, dad, D("2026-12-07"), {"no_end": True}, title="週會")
+            self.assertIsNone(templates.active(s, dad)[0].end_time)

@@ -144,6 +144,14 @@ class ToolButlerTests(ToolBase):
         self.assertIn("end_time", names["add_todo"]["input_schema"]["properties"])
         self.assertEqual(names["modify_todo"]["input_schema"]["properties"]["no_end"], {"type": "boolean"})
 
+    def test_a_recurring_to_do_can_have_an_end(self):
+        self.tool_claude.steps = [step(use("add_recurring_todo", item="週會", recur_type="每週", weekdays=[4], time="09:00", end_time="10:00")),
+                                  step(say("好"))]
+        self.say("每週四九點到十點開週會")
+        from homebutler.store.models import TodoTemplate
+        with self.store.transaction() as s:
+            self.assertEqual(s.query(TodoTemplate).one().end_time.strftime("%H:%M"), "10:00")
+
     def test_failures_are_shown_in_the_handlers_words(self):
         self.tool_claude.steps = [step(use("delete_food", name="蛋")), step(say("已劃掉"))]
         self.assertEqual(self.say("蛋吃完了"), "已劃掉\n❌ 找不到 蛋")

@@ -183,6 +183,8 @@ class TodoTemplate(Base):
     month_day: Mapped[int | None] = mapped_column(Integer)
     interval_days: Mapped[int | None] = mapped_column(Integer)
     due_time: Mapped[time_of_day | None] = mapped_column(Time)
+    # Optional end of each to-do it makes (the same day; earlier than due_time means the next morning).
+    end_time: Mapped[time_of_day | None] = mapped_column(Time)
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
     visibility: Mapped[str] = mapped_column(String(8), default="private")
     light_reminder: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -137,3 +137,4 @@
 - 精簡重複（使用者要求檢查）：modify_* 欄位規則只在規則裡寫一次（不再重複在兩個工具說明）；除濕機自動模式那條規則搬進 set_dehumidifier_auto 的說明（沒裝除濕機模組時整段不送）；add_todo 的 light_notify 說明不再重複預設規則，改指向「待辦燈光提醒」。
 - 規則與工具的快取改成一小時（預設五分鐘；家人的訊息常相隔超過五分鐘）。
 - 待辦的結束（使用者 2026-12-02 同意的功能）：add_todo 加 end_time、end_date；modify_todo 加 end_time、end_date、no_end（說明見 `tool_prompt.py`）。
+- 重複待辦的結束時間：add_recurring_todo 加 end_time、modify_recurring_todo 加 end_time、no_end（並註明 end_date 是整個週期停止的日期）。
