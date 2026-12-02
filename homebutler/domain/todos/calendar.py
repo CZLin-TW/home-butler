@@ -1,6 +1,7 @@
 """Two-way sync between a member's to-dos and their 「待辦」 Google calendar (docs/assistant-upgrade-plan.md §4).
 
-Every minute, per linked member, the whole calendar window (a week back to four months ahead, recurring
+Right after a member's to-dos change in HB (`nudge`, from store/revisions.py), and every minute as a check,
+per linked member, the whole calendar window (a week back to four months ahead, recurring
 events as instances) is read and compared with the links:
 
 - A linked pair: whichever side changed since the last sync wins (both changed: the later change wins);
@@ -19,6 +20,7 @@ sign-in Google refuses stops this member (accounts.py tells them).
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy import select
@@ -97,12 +99,51 @@ def _todo_values(todo: Todo) -> tuple:
 
 
 class CalendarSync:
-    def __init__(self, store, accounts, zone: tzinfo, zone_name: str, clock=utcnow):
-        self.store, self.accounts, self.zone, self.zone_name, self.clock = store, accounts, zone, zone_name, clock
+    """`run` is the regular pass over every linked member; `nudge` asks for a member right away (their to-dos
+    just changed in HB), done a moment later in a background thread so several changes go together. One sync
+    at a time: the regular pass and a nudge never overlap. A sync's own changes to to-dos do not nudge."""
+    DELAY = 2.0
 
-    def run(self) -> dict:
+    def __init__(self, store, accounts, zone: tzinfo, zone_name: str, clock=utcnow, wait=threading.Event().wait):
+        self.store, self.accounts, self.zone, self.zone_name, self.clock = store, accounts, zone, zone_name, clock
+        self.lock = threading.Lock()
+        self.inside = threading.local()
+        self.waiting, self.wake = set(), threading.Event()
+        self.waiting_lock, self.worker, self.wait = threading.Lock(), None, wait
+
+    def nudge(self, members) -> None:
+        if getattr(self.inside, "syncing", False) or not members:
+            return
+        with self.waiting_lock:
+            self.waiting.update(members)
+            if self.worker is None or not self.worker.is_alive():
+                self.worker = threading.Thread(target=self._work, name="calendar-nudge", daemon=True)
+                self.worker.start()
+            self.wake.set()
+
+    def _work(self) -> None:
+        while True:
+            self.wake.wait()
+            self.wait(self.DELAY)                              # let a burst of changes arrive together
+            with self.waiting_lock:
+                wanted, self.waiting = self.waiting, set()
+                self.wake.clear()
+            if wanted:
+                self.run(only=wanted)
+
+    def run(self, only: set | None = None) -> dict:
+        with self.lock:
+            self.inside.syncing = True
+            try:
+                return self._run(only)
+            finally:
+                self.inside.syncing = False
+
+    def _run(self, only) -> dict:
         totals = {}
         for member_id, calendar_id in self.accounts.linked():
+            if only is not None and member_id not in only:
+                continue
             try:
                 found = self.sync(member_id, calendar_id)
             except GoogleAuthError:

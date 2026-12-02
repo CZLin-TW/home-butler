@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 
 from homebutler.api import (devices_page, devices_relay, home, home_assistant, household, lighting, line, oauth, pairing,
-                            schedules, sign_in, telemetry)
+                            revisions, schedules, sign_in, telemetry)
 from homebutler.api.auth import Caller, caller
 from homebutler.domain import households
 from homebutler.integrations.ha.link import Link
@@ -46,7 +46,7 @@ def _background_jobs(app, jobs, settings, store, link, commands, zone) -> None:
         if getattr(app.state, "accounts", None) is not None:
             from homebutler.domain.notion_calendar import NotionCalendar
             calendar = NotionCalendar(app.state.accounts, zone, settings.timezone)
-        jobs.add("notion", 300, lambda: todo_jobs.notion_sync(store, notion, zone, calendar=calendar))
+        jobs.add("notion", 120, lambda: todo_jobs.notion_sync(store, notion, zone, calendar=calendar))
     backup = None
     if settings.backup_folder:
         import httpx
@@ -112,6 +112,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
     app.include_router(line.router)
     app.include_router(pairing.router)
     app.include_router(oauth.router)
+    app.include_router(revisions.router)
     for module in (sign_in, household, home, devices_page, lighting):
         app.include_router(module.router)
     from homebutler.domain.remotes import Guard
@@ -167,7 +168,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
                                                          google_http),
                                       settings.account_key, settings.timezone, google_http, getattr(app.state, "line", None))
         app.state.butler_services.accounts = app.state.accounts
-        jobs.add("calendar_sync", 60, CalendarSync(store, app.state.accounts, zone, settings.timezone).run)
+        calendar_sync = CalendarSync(store, app.state.accounts, zone, settings.timezone)
+        jobs.add("calendar_sync", 60, calendar_sync.run)
+        # A change to someone's to-dos goes to their Google calendar a moment later, not at the next minute.
+        store.revisions.listen(lambda kinds, members: calendar_sync.nudge(members) if "todos" in kinds else None)
     _background_jobs(app, jobs, settings, store, link, commands, zone)
 
     @app.api_route("/", methods=["GET", "HEAD"])

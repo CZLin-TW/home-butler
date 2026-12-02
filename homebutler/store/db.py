@@ -51,8 +51,11 @@ def make_engine(url: str, schema: str = "hb") -> Engine:
 
 class Store:
     def __init__(self, engine: Engine):
+        from homebutler.store.revisions import Revisions
         self.engine = engine
         self._sessions = sessionmaker(engine, expire_on_commit=False)
+        self.revisions = Revisions()            # what changed, for the Dashboard and in-process listeners
+        self.revisions.attach(self._sessions)
 
     @contextmanager
     def transaction(self) -> Iterator[Session]:
