@@ -129,11 +129,12 @@ class ToolButler:
         tools = tool_definitions("control_dehumidifier" in self.services.extra_actions)
         messages = history + [{"role": "user", "content": text}]
         sent, results, must_show, notes = set(), [], [], []
-        reply, finished = "", False
+        reply, finished, requests = "", False, 0
         for _ in range(ROUNDS):
             left = SECONDS - (self.clock() - started)
             if left <= 5:
                 break
+            requests += 1
             try:
                 response = self.claude.tools_turn(system, tools, messages, timeout=left)
             except Exception:
@@ -156,6 +157,7 @@ class ToolButler:
                 answers.append({"type": "tool_result", "tool_use_id": call.id, "content": result})
             messages.append({"role": "user", "content": answers})
         log.info("butler tool results: %s", results)
+        log.info("butler used %d request(s) in %.1fs%s", requests, self.clock() - started, "" if finished else " (stopped)")
         if not finished:
             return self._unfinished(results, must_show, notes, "⏱️ 處理時間太長，先停在這裡。")
         return self._compose(reply or ("\n".join(results) if results else NOT_UNDERSTOOD), must_show, notes)

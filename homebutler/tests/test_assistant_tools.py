@@ -157,6 +157,31 @@ class ToolButlerTests(ToolBase):
         self.assertTrue(bot.uses_tools("媽"))
 
 
+    def test_each_sender_waits_only_for_their_own_messages(self):
+        import base64, hashlib, hmac, json, time
+        from fastapi.testclient import TestClient
+        from homebutler.app import create_app
+        from homebutler.settings import Settings
+        app = create_app(Settings(database_schema=self.schema, line_channel_secret="s" * 32, line_channel_token="t",
+                                  anthropic_api_key="k"), store=self.store, start_jobs=False)
+        app.state.line_bot = self.bot
+        events = [{"type": "message", "replyToken": f"r{n}", "source": {"userId": user}, "timestamp": int(time.time() * 1000),
+                   "deliveryContext": {"isRedelivery": n == 1}, "message": {"type": "text", "text": "我的風格"}}
+                  for n, user in enumerate(("U1", "U2"))]
+        body = json.dumps({"events": events}).encode()
+        signature = base64.b64encode(hmac.new(b"s" * 32, body, hashlib.sha256).digest()).decode()
+        with TestClient(app) as client:
+            with self.assertLogs("homebutler.line", "INFO") as logged:
+                self.assertEqual(client.post("/callback", content=body, headers={"X-Line-Signature": signature}).status_code, 200)
+            for _ in range(50):
+                if len(self.line.replies) == 2:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(set(app.state.line_locks), {"U1", "U2"})
+        self.assertEqual(len(self.line.replies), 2)
+        self.assertTrue(any("(redelivery)" in line for line in logged.output))
+
+
 class MemoryTests(ToolBase):
     def test_limits_duplicates_and_ambiguous_forgetting(self):
         with self.store.transaction() as s:

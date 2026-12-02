@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from homebutler.assistant.actions import Turn
 from homebutler.assistant.prompt import DEFAULT_STYLE
@@ -73,11 +74,13 @@ class LineBot:
         self.line.loading(line_user_id)
         butler = self.tool_butler if self.tool_butler is not None and self.uses_tools(name) else self.butler
         turn = Turn(butler.services, member_id, name)
+        started = time.monotonic()
         try:
             reply = butler.handle(turn, text)
         except Exception:
             log.exception("butler turn failed")
             reply = "抱歉，系統暫時出了點問題，請稍後再試。"
+        log.info("butler (%s) answered in %.1fs", "tools" if butler is self.tool_butler else "old", time.monotonic() - started)
         try:
             self.line.reply(reply_token, reply)
         except LineError:

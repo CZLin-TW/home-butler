@@ -1,10 +1,13 @@
 """LINE's webhook. The signature is checked on the raw body; then the request is answered at once and the
-messages are handled one at a time in the background (the reply token stays valid for that long)."""
+messages are handled in the background, one at a time per sender (each person's in order; one person's slow
+message never holds up another's). How late LINE delivered each message, and whether it was a redelivery,
+is logged: a message LINE could not hand over at first (the service restarting) arrives minutes later."""
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import time
 
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
@@ -28,15 +31,20 @@ async def webhook(request: Request):
         events = json.loads(body).get("events", [])
     except (ValueError, AttributeError):
         raise HTTPException(400, "bad body") from None
-    lock = request.app.state.line_lock
+    locks = request.app.state.line_locks
     for event in events:
         message = event.get("message") if isinstance(event, dict) else None
         if event.get("type") != "message" or not isinstance(message, dict) or message.get("type") != "text":
             continue
         user = (event.get("source") or {}).get("userId")
         token, text = event.get("replyToken", ""), str(message.get("text", ""))
+        sent = event.get("timestamp")
+        late = time.time() - sent / 1000 if isinstance(sent, (int, float)) else -1
+        redelivered = bool((event.get("deliveryContext") or {}).get("isRedelivery"))
+        log.info("LINE message arrived %.1fs after it was sent%s", late, " (redelivery)" if redelivered else "")
+        lock = locks.setdefault(user or "", asyncio.Lock())
 
-        async def handle(user=user, token=token, text=text):
+        async def handle(user=user, token=token, text=text, lock=lock):
             async with lock:
                 try:
                     await run_in_threadpool(bot.message, user, token, text)

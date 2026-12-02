@@ -131,7 +131,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
     if settings.schedules_enabled:
         jobs.add("schedules", 60, app.state.scheduler.run)
     import asyncio
-    app.state.line_lock, app.state.background = asyncio.Lock(), set()
+    app.state.line_locks, app.state.background = {}, set()     # one asyncio.Lock per LINE sender
     if settings.line_channel_secret:
         import httpx
         from homebutler.assistant.claude import Claude
