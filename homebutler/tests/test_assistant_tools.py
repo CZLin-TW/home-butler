@@ -98,6 +98,19 @@ class ToolButlerTests(ToolBase):
         self.assertIn("不再重送", second)
         self.assertIn("不再重送", reply)                          # the refusal is shown, not hidden by the reply
 
+    def test_what_ran_is_kept_for_the_next_message_but_never_shown(self):
+        self.tool_claude.steps = [step(use("add_food", name="牛奶", quantity=1)), step(say("牛奶已登記")), step(say("好"))]
+        self.assertEqual(self.say("買了牛奶"), "牛奶已登記")
+        self.say("謝謝")
+        history = self.tool_claude.requests[2][2]
+        self.assertEqual(history[0], {"role": "user", "content": "買了牛奶"})
+        self.assertTrue(history[1]["content"].startswith('牛奶已登記\n\n【執行紀錄】add_food {"name": "牛奶", "quantity": 1} → ✅'))
+        self.assertIn("【執行紀錄】", TOOL_RULES)
+        with self.store.transaction() as s:                       # the old butler reads the same rows without it
+            from homebutler.domain import conversation
+            old = conversation.recent(s, s.get(Member, self.dad))
+        self.assertEqual(old[1], {"role": "assistant", "content": "牛奶已登記"})
+
     def test_failures_are_shown_in_the_handlers_words(self):
         self.tool_claude.steps = [step(use("delete_food", name="蛋")), step(say("已劃掉"))]
         self.assertEqual(self.say("蛋吃完了"), "已劃掉\n❌ 找不到 蛋")

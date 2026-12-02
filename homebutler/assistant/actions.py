@@ -41,6 +41,7 @@ class Turn:
     member_id: int
     member_name: str
     notices: list = field(default_factory=list)       # (line_user_id, text) to push once the turn is done
+    tool_log: str = ""                                 # what the tool-based butler ran, saved with the reply
 
     @property
     def now(self) -> datetime:

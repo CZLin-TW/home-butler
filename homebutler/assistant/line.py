@@ -93,7 +93,7 @@ class LineBot:
         with self.store.transaction() as s:
             who = s.get(Member, member_id)
             conversation.save(s, who, "user", text, now)
-            conversation.save(s, who, "assistant", reply, self.butler.services.clock())
+            conversation.save(s, who, "assistant", reply, self.butler.services.clock(), turn.tool_log)
         for target, notice in turn.notices:
             try:
                 self.line.push(target, notice)

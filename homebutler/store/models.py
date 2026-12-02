@@ -439,4 +439,7 @@ class ConversationMessage(Base):
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
     role: Mapped[str] = mapped_column(String(10))           # user | assistant
     content: Mapped[str] = mapped_column(Text)
+    # What the tool-based butler ran for this reply (never shown to the member), so the next message knows it
+    # really happened; the old butler never reads it.
+    tool_log: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

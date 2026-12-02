@@ -13,6 +13,7 @@ What the code guarantees, whatever the model does:
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from datetime import timedelta
@@ -29,6 +30,7 @@ ROUNDS = 8
 SECONDS = 45
 HISTORY = 20
 HISTORY_SPAN = timedelta(hours=24)
+LOG_ARGUMENTS, LOG_RESULT, LOG_TOTAL = 80, 120, 800       # the record kept with each reply stays short
 DEVICE_KINDS = {"control_ac": ("ac", "空調"), "control_ir": ("ir", "IR 設備"), "control_dehumidifier": (None, "除濕機")}
 TYPES = {"str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": "number"}, "bool": {"type": "boolean"},
          "intlist": {"type": "array", "items": {"type": "integer"}}}
@@ -51,6 +53,13 @@ def tool_definitions(with_dehumidifier: bool) -> list[dict]:
 
 def _text(response) -> str:
     return "".join(b.text for b in response.content if getattr(b, "type", None) == "text").strip()
+
+
+def _logged(name: str, arguments, result: str) -> str:
+    """One line of the record kept with the reply: what ran, with what, and how it came out (first line)."""
+    shown = json.dumps({k: v for k, v in (arguments or {}).items() if v not in ("", None)}, ensure_ascii=False)
+    first = result.strip().splitlines()[0] if result.strip() else ""
+    return f"{name} {shown[:LOG_ARGUMENTS]} → {first[:LOG_RESULT]}"
 
 
 def _memory_info(notes) -> str:
@@ -77,7 +86,7 @@ class ToolButler:
                 todo_info=context.todo_info(s, member), device_info=context.device_info(s, state, extra() if extra else []),
                 lighting_info=context.lighting_info(s, member), schedule_info=context.schedule_info(s, self.services.zone),
                 today=self._today(turn), now_time=turn.local.strftime("%H:%M"), app_version=self.version())
-            history = conversation.recent(s, member, HISTORY, since=turn.now - HISTORY_SPAN)
+            history = conversation.recent(s, member, HISTORY, since=turn.now - HISTORY_SPAN, with_tool_log=True)
         while history and history[0]["role"] != "user":
             history.pop(0)
         system = [{"type": "text", "text": TOOL_RULES, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": facts}]
@@ -159,6 +168,7 @@ class ToolButler:
                 if call.name in ("remember", "forget") and stripped.startswith("✅ 已"):
                     notes.append(f"（{stripped[2:]}）")
                 answers.append({"type": "tool_result", "tool_use_id": call.id, "content": result})
+                turn.tool_log = "；".join(filter(None, [turn.tool_log, _logged(call.name, call.input, result)]))[:LOG_TOTAL]
             messages.append({"role": "user", "content": answers})
         log.info("butler tool results: %s", results)
         log.info("butler used %d request(s) in %.1fs%s", requests, self.clock() - started, "" if finished else " (stopped)")
