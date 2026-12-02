@@ -72,7 +72,7 @@ class ToolButler:
         with self.services.store.transaction() as s:
             member = turn.member(s)
             facts = TOOL_CONTEXT.format(
-                user_style=context.style(member).strip(), family_info=context.family(s), current_user=member.name,
+                family_info=context.family(s), current_user=member.name,
                 memory_info=_memory_info(memory.notes(s, member)), food_info=context.food_info(s, member),
                 todo_info=context.todo_info(s, member), device_info=context.device_info(s, state, extra() if extra else []),
                 lighting_info=context.lighting_info(s, member), schedule_info=context.schedule_info(s, self.services.zone),

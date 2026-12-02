@@ -68,7 +68,8 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - **工具式**（`tools.py`）：Claude 把舊動作當工具呼叫、看到結果才寫回覆；對話帶最近 24 小時內最多 20 則；每人有「記住的事」（`member_memories`，`domain/memory.py`，上限 30 筆）。
   由環境變數 `ASSISTANT_TOOLS_FOR` 依成員名稱開啟（逗號分隔，`*` 是全部）；`ASSISTANT_EFFORT` 選填（low／medium／high，只用在工具式）。
   模型各自設定：舊的用 `ASSISTANT_MODEL`（預設 Sonnet 5），工具式用 `ASSISTANT_TOOLS_MODEL`（預設 Sonnet 5.5）。舊的那套不能直接換成 Sonnet 5.5：它的備用路徑會關掉思考，Sonnet 5.5 不接受。安全檢查拒答（`refusal`）時回一句說明。
-  提示詞在 `tool_prompt.py`，使用者 2026-12-02 同意的版本（`docs/assistant-prompt-draft.md`），改之前先問。
+  提示詞在 `tool_prompt.py`，使用者 2026-12-02 同意的版本（`docs/assistant-prompt-draft.md`，含上線後的修改），改之前先問。
+  **不帶風格**：說話方式是記憶的一筆（沒有 `set_style`），舊的風格欄位只給舊管家與每晚推播用。
   程式保證（不靠提示詞）：同一則訊息同一台設備只送一次指令；❌ 與沒有明確成功的待辦完成／修改照處理結果原文附上；記下／忘記會在回覆最後註明；一則訊息最多 8 次請求、約 45 秒（LINE 回覆權杖約一分鐘）。
 - 兩套都適用：回覆被 LINE 拒收（權杖過期）時改用推播（算額度）；「我的風格」沒有自訂時顯示預設風格的內容，並列出記住的事。
 - 訊息每人各自排隊（`api/line.py`，以前是全家共用一個隊伍，工具式一則要十幾秒以上時會卡住別人）。記錄裡有每則訊息 LINE 晚了幾秒才送到、是否為重送，以及管家花了幾秒、問了 Claude 幾次（搜尋 `LINE message arrived`、`butler (`、`butler used`）。

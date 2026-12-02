@@ -74,13 +74,14 @@ class ToolButlerTests(ToolBase):
         self.assertEqual(system[0]["cache_control"], {"type": "ephemeral"})
         facts = system[1]["text"]
         self.assertIn("爸（稱謂：爸爸）", facts)
-        self.assertIn("關於爸你記得的事：目前沒有", facts)
+        self.assertTrue(facts.endswith("關於爸你記得的事：目前沒有"))      # last, closest to the message
         self.assertIn("冷氣一（類型：空調，位置：，目前狀態：開機 26°C 冷氣 風速自動）", facts)
-        self.assertIn(DEFAULT_STYLE, facts)
+        self.assertNotIn(DEFAULT_STYLE, facts)                               # no style: it is a memory now
         names = [t["name"] for t in tools]
         self.assertIn("remember", names)
         self.assertNotIn("control_dehumidifier", names)          # the module is not installed here
         self.assertNotIn("unclear", names)
+        self.assertNotIn("set_style", names)
         self.assertEqual(tools[-1]["cache_control"], {"type": "ephemeral"})
         self.assertEqual(tools[names.index("add_recurring_todo")]["input_schema"]["properties"]["weekdays"],
                          {"type": "array", "items": {"type": "integer"}})
@@ -108,7 +109,8 @@ class ToolButlerTests(ToolBase):
         self.assertEqual(self.say("我冷氣都開 26 度"), "好的\n（已記下：冷氣習慣 26 度）")
         self.say("早")
         self.assertIn("關於爸你記得的事：\n・冷氣習慣 26 度", self.tool_claude.requests[2][0][1]["text"])
-        self.assertEqual(self.say("我的風格"), f"📝 您目前沒有自訂風格，使用預設管家風格：\n{DEFAULT_STYLE}\n\n🧠 我記得的事：\n・冷氣習慣 26 度")
+        self.assertEqual(self.say("我的風格"), "🧠 我記得的事：\n・冷氣習慣 26 度")
+        self.assertEqual(self.say("我的風格", user="U2"), f"📝 您目前沒有自訂風格，使用預設管家風格：\n{DEFAULT_STYLE}")
         self.assertEqual(self.say("26 度那個不用了"), "好的，不記了\n（已忘記：冷氣習慣 26 度）")
         with self.store.transaction() as s:
             self.assertEqual(s.query(MemberMemory).count(), 0)

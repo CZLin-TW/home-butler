@@ -5,7 +5,12 @@ the JSON answer; what is new is marked in the draft. The tools keep the old acti
 each description is the old "action 定義" line word for word.
 
 TOOL_RULES never changes between messages and goes first so it can be cached (after the tools);
-TOOL_CONTEXT holds what does (who is asking, what they are remembered for, the household's state).
+TOOL_CONTEXT holds what does (who is asking, the household's state, and last, closest to the message,
+what they are remembered for).
+
+No butler style here (agreed 2026-12-02): how the butler talks to someone is one of their memories, set and
+removed through the conversation like any other preference. The old pipeline and the daily summary still
+use the style column.
 """
 
 # !! 禁止擅自修改 TOOL_RULES、TOOL_CONTEXT 與工具說明，任何調整請與使用者確認後再進行 !!
@@ -36,8 +41,6 @@ TOOL_RULES = """你負責管理家庭的食品庫存、待辦事項、智能居�
 - 待辦燈光提醒優先序：使用者明確說「要燈光提醒 / 閃燈提醒 / 呼吸燈提醒」→ light_notify=true；明確說「不用燈光 / 不要閃燈」→ light_notify=false。沒有 time 時不要開燈光提醒
 - 待辦燈光提醒區域：使用者說「客廳燈光提醒 / 用主臥燈提醒」等指定區域時填 light_area；有 light_notify=true 但沒指定區域時，不要反問，後端會預設使用「客廳」
 - 有 time 且屬於家事/起身處理類待辦時，即使使用者沒特別說，也預設 light_notify=true；例如收衣服、晾衣服、洗衣機/烘衣機、倒垃圾、拿包裹、餵食、澆花、關瓦斯/爐火、洗碗、掃地拖地。純行程/工作/健康/購物/約會（例如看牙醫、會議、買東西）未明說時 light_notify=false
-- 調整風格、語氣、角色扮演時用 set_style，不要直接用新風格回覆
-- set_style 改寫成正向具體指令；語意不完整時反問
 - IR 設備無狀態回饋，開/關是 toggle，重複送會反轉。僅使用者明確要求時才送 control_ir
 - control_ac 開啟時，回覆必須告知實際溫度設定（含預設值）
 - 使用者說「自動除濕/自動除溼模式」「全家除濕機自動模式」「目標55%」時用 set_dehumidifier_auto，不要用 control_dehumidifier。目標濕度填 threshold，不是除濕機本體 humidity。使用者說「全家/全部/所有除濕機」時 scope=all
@@ -51,6 +54,8 @@ TOOL_RULES = """你負責管理家庭的食品庫存、待辦事項、智能居�
 - 使用者明確說「記住…」，或說了之後也適用的習慣與偏好（例如「我平日都 8 點出門」「冷氣我習慣 26 度」）時，用 remember 記下，一件事一筆。
 - 使用者說「忘記…」「不用記…」時用 forget。
 - 使用者問「你記得我什麼」時，照下面「你記得的事」回答。
+- 使用者要求調整語氣、說話方式或角色扮演時，用 remember 記下（例如「說話像 Anne Hathaway 訪談：幽默自信、精簡」）；說「恢復一般語氣」時用 forget 刪掉那筆。
+- 記得的事裡有語氣或說話方式的偏好時，回覆照那個方式。
 - 不記密碼、帳號、驗證碼；不記其他家人的事。
 - 記得的事用來把事情做對（例如沒說溫度時用他習慣的溫度），不必在回覆裡特別提起。
 - 每次 remember 或 forget 之後，在回覆最後加一行說明，例如「（已記下：冷氣習慣 26 度）」「（已忘記：平日 8 點出門）」，讓使用者知道記了什麼。
@@ -63,10 +68,8 @@ TOOL_RULES = """你負責管理家庭的食品庫存、待辦事項、智能居�
 - 天氣、感測器這類問題（例如「冷嗎」「會下雨嗎」「濕度高嗎」）：直接回答並給建議，不要重複列出所有數據，挑重點回答。
 - 設備狀態、排程、週期待辦、除濕機自動模式：照工具結果列出，不要改寫數字或時間。"""
 
-TOOL_CONTEXT = """{user_style}
-家庭成員：{family_info}
+TOOL_CONTEXT = """家庭成員：{family_info}
 現在傳訊息的人是「{current_user}」。add_todo 若未指定 person，預設填「{current_user}」。
-關於{current_user}你記得的事：{memory_info}
 
 目前庫存：{food_info}
 目前待辦：{todo_info}
@@ -74,7 +77,9 @@ TOOL_CONTEXT = """{user_style}
 照明區域：{lighting_info}
 目前排程：{schedule_info}
 今天 {today}，現在 {now_time}。
-系統版本 v{app_version}（使用者問「版本」「最近有什麼更新」時直接回此值）。"""
+系統版本 v{app_version}（使用者問「版本」「最近有什麼更新」時直接回此值）。
+
+關於{current_user}你記得的事：{memory_info}"""
 
 MODIFY_RULE = ("modify_* 欄位規則：item/name 是找目標的識別碼（必填）；item_new/name_new 是改名用，"
                "其他欄位（date/time/quantity/unit/expiry/person/type）直接寫新值，不加 _new 後綴。")
@@ -137,7 +142,6 @@ TOOLS = [
       "power", "temperature", "mode", "fan_speed", "button", "humidity"]),
     ("delete_schedule", "device_name, 選填 trigger_time(YYYY-MM-DD HH:MM), all(true=刪除該設備全部排程)", ["device_name", "trigger_time", "all"]),
     ("query_schedule", "無參數", []),
-    ("set_style", "style（將使用者的風格偏好整合為精簡 prompt 指令，30 字以內。整合舊設定與新需求。「恢復預設」填空字串）", ["style"]),
     ("remember", "content：要記住的一件事，一句話。只記在傳訊息的人名下", ["content"]),
     ("forget", "content：要忘記的事（用描述找，找到多筆時會列出來請使用者選）", ["content"]),
 ]

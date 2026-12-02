@@ -5,8 +5,8 @@
 2. A six-digit code (optionally after 登入, spaces or dashes allowed, full-width digits too) approves a
    Dashboard sign-in, without Claude.
 3. `@all <message>` goes to every active member.
-4. 查看風格／我的風格／目前風格 shows the member's butler style (the default one's wording when they have
-   none) and what the butler remembers about them, without Claude.
+4. 查看風格／我的風格／目前風格 shows, without Claude, what the butler remembers about the member; for
+   those still on the old butler, their butler style first (the default one's wording when they have none).
 5. Anything else goes to the butler (the tool-based one for the members it is turned on for); the reply
    is sent, then the turn is remembered and any notices (for example to someone a to-do was assigned to)
    are pushed. A reply LINE no longer accepts (the token lasts about a minute) goes out as a push instead.
@@ -68,6 +68,10 @@ class LineBot:
             self._broadcast(reply_token, name, text.strip()[4:].strip(), now)
             return
         if text.strip() in STYLE_WORDS:
+            if self.tool_butler is not None and self.uses_tools(name):
+                self.line.reply(reply_token, f"🧠 我記得的事：\n{notes}" if notes else
+                                "🧠 目前沒有記住的事。想要我怎麼說話、有什麼習慣，直接跟我說就會記下來。")
+                return
             shown = f"📝 您目前的自訂風格：\n{style}" if style else f"📝 您目前沒有自訂風格，使用預設管家風格：\n{DEFAULT_STYLE}"
             self.line.reply(reply_token, shown + (f"\n\n🧠 我記得的事：\n{notes}" if notes else ""))
             return
