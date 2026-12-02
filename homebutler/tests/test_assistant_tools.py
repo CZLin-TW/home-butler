@@ -111,6 +111,25 @@ class ToolButlerTests(ToolBase):
             old = conversation.recent(s, s.get(Member, self.dad))
         self.assertEqual(old[1], {"role": "assistant", "content": "牛奶已登記"})
 
+    def test_calendar_tools_appear_only_when_sync_is_on_and_the_link_is_always_shown(self):
+        self.tool_claude.steps = [step(say("好"))]
+        self.say("你好")
+        self.assertNotIn("link_google_calendar", [t["name"] for t in self.tool_claude.requests[0][1]])
+
+        class Accounts:
+            def start(self, member_id):
+                return f"https://accounts.example/auth?state=s{member_id}"
+
+            def unlink(self, member_id):
+                return "✅ 已取消 Google 日曆的連結"
+        self.services.accounts = Accounts()
+        self.tool_claude.steps = [step(use("link_google_calendar")), step(say("請點上面的連結登入 Google")),
+                                  step(use("link_google_calendar")), step(say("點這裡：https://accounts.example/auth?state=s1"))]
+        self.assertEqual(self.say("連結 Google 日曆"),
+                         "請點上面的連結登入 Google\n🔗 請在 15 分鐘內打開這個連結登入 Google 並同意：\nhttps://accounts.example/auth?state=s1")
+        self.assertEqual(self.say("連結 Google 日曆"), "點這裡：https://accounts.example/auth?state=s1")
+        self.assertIn("unlink_google_calendar", [t["name"] for t in self.tool_claude.requests[-1][1]])
+
     def test_failures_are_shown_in_the_handlers_words(self):
         self.tool_claude.steps = [step(use("delete_food", name="蛋")), step(say("已劃掉"))]
         self.assertEqual(self.say("蛋吃完了"), "已劃掉\n❌ 找不到 蛋")

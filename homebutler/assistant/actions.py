@@ -33,6 +33,7 @@ class Services:
     weather: object = None         # .summary(date_text, location) -> str
     extra_actions: dict = field(default_factory=dict)
     clock: callable = utcnow
+    accounts: object = None        # domain/accounts.py when Google Calendar sync is on
 
 
 @dataclass

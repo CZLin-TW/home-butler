@@ -212,17 +212,64 @@ class Todo(Base):
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
     visibility: Mapped[str] = mapped_column(String(8), default="private")   # private | public
     status: Mapped[str] = mapped_column(String(8), default="open")          # open | done
-    source: Mapped[str] = mapped_column(String(8), default="local")         # local | notion
+    source: Mapped[str] = mapped_column(String(8), default="local")         # local | notion | google
     read_only: Mapped[bool] = mapped_column(Boolean, default=False)
     external_id: Mapped[str | None] = mapped_column(String(64))
     light_reminder: Mapped[bool] = mapped_column(Boolean, default=False)
     template_id: Mapped[int | None] = mapped_column(ForeignKey("todo_templates.id"))
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Any change through the ORM; Google Calendar sync uses it to tell which side changed last.
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column()
     archived_at: Mapped[datetime | None] = mapped_column()
     assignee: Mapped["Member | None"] = relationship(foreign_keys=[assignee_id])
     light_areas: Mapped[list[LightArea]] = relationship(secondary=todo_light_areas)
+
+
+class ExternalAccount(Base):
+    """A member's account at an outside service (Google Calendar for now), linked through the butler. The
+    tokens are encrypted with ACCOUNT_KEY; `data` keeps what survives unlinking and linking again (the
+    calendar HB made), so tokens are cleared on unlink but the row stays."""
+    __tablename__ = "external_accounts"
+    __table_args__ = (UniqueConstraint("member_id", "provider", name="uq_external_accounts_member_provider"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    provider: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(10), default="linked")      # linked | broken | unlinked
+    access_token: Mapped[str] = mapped_column(Text, default="")              # encrypted
+    refresh_token: Mapped[str] = mapped_column(Text, default="")             # encrypted
+    expires_at: Mapped[datetime | None] = mapped_column()
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class OAuthState(Base):
+    """A sign-in link the butler handed out: one use, 15 minutes. Only the hash of the state is kept."""
+    __tablename__ = "oauth_states"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    provider: Mapped[str] = mapped_column(String(20))
+    expires_at: Mapped[datetime] = mapped_column()
+
+
+class CalendarLink(Base):
+    """An open to-do and the Google Calendar event it is kept in step with. `synced_*` is what both sides
+    held after the last sync, so a later difference tells which side changed."""
+    __tablename__ = "calendar_links"
+    __table_args__ = (UniqueConstraint("member_id", "event_id", name="uq_calendar_links_event"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    todo_id: Mapped[int] = mapped_column(ForeignKey("todos.id"), unique=True)
+    event_id: Mapped[str] = mapped_column(Text)
+    series_id: Mapped[str | None] = mapped_column(Text)
+    synced_title: Mapped[str] = mapped_column(Text, default="")
+    synced_date: Mapped[date | None] = mapped_column(Date)
+    synced_time: Mapped[time_of_day | None] = mapped_column(Time)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    todo: Mapped[Todo] = relationship()
 
 
 class ReminderLog(Base):

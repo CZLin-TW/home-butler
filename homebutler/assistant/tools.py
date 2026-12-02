@@ -21,7 +21,7 @@ from datetime import timedelta
 from homebutler.assistant import actions, context
 from homebutler.assistant.pipeline import TRUTHFUL, WEEKDAY, coerce, nest_schedule
 from homebutler.assistant.prompt import ARG_KEY_TYPES
-from homebutler.assistant.tool_prompt import DEHUMIDIFIER_TOOLS, TOOL_CONTEXT, TOOL_RULES, TOOLS
+from homebutler.assistant.tool_prompt import CALENDAR_TOOLS, DEHUMIDIFIER_TOOLS, TOOL_CONTEXT, TOOL_RULES, TOOLS
 from homebutler.domain import conversation, memory
 
 log = logging.getLogger("homebutler.assistant")
@@ -43,10 +43,10 @@ NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎�
 REFUSED = "抱歉，這個要求我沒辦法處理，可以換個說法再試一次。"     # the model's safety check declined
 
 
-def tool_definitions(with_dehumidifier: bool) -> list[dict]:
+def tool_definitions(with_dehumidifier: bool, with_calendar: bool = False) -> list[dict]:
     found = []
     for name, description, arguments in TOOLS:
-        if name in DEHUMIDIFIER_TOOLS and not with_dehumidifier:
+        if (name in DEHUMIDIFIER_TOOLS and not with_dehumidifier) or (name in CALENDAR_TOOLS and not with_calendar):
             continue
         found.append({"name": name, "description": description,
                       "input_schema": {"type": "object", "properties": {a: dict(TYPES[ARG_TYPES[a]]) for a in arguments}}})
@@ -120,6 +120,13 @@ class ToolButler:
         if name == "forget":
             with self.services.store.transaction() as s:
                 return memory.forget(s, turn.member(s), data.get("content"))
+        if name in CALENDAR_TOOLS:
+            accounts = self.services.accounts
+            if accounts is None:
+                return "❌ Google 日曆同步沒有開啟"
+            if name == "unlink_google_calendar":
+                return accounts.unlink(turn.member_id)
+            return f"🔗 請在 15 分鐘內打開這個連結登入 Google 並同意：\n{accounts.start(turn.member_id)}"
         handler = actions.handler(self.services, name)
         if handler is None or name.startswith("_") or name == "unclear":
             return f"❌ 沒有「{name}」這個工具"
@@ -139,7 +146,7 @@ class ToolButler:
         """Never raises; the reply is always something to show."""
         started = self.clock()
         system, history = self.system(turn)
-        tools = tool_definitions("control_dehumidifier" in self.services.extra_actions)
+        tools = tool_definitions("control_dehumidifier" in self.services.extra_actions, self.services.accounts is not None)
         messages = history + [{"role": "user", "content": text}]
         sent, results, must_show, notes = set(), [], [], []
         reply, finished, requests = "", False, 0
@@ -166,7 +173,7 @@ class ToolButler:
                 result = self.run(turn, call.name, call.input, sent)
                 results.append(result)
                 stripped = result.lstrip()
-                if stripped.startswith("❌") or (call.name in TRUTHFUL and not stripped.startswith("✅")):
+                if stripped.startswith(("❌", "🔗")) or (call.name in TRUTHFUL and not stripped.startswith("✅")):
                     must_show.append(result)
                 if call.name in ("remember", "forget") and stripped.startswith("✅ 已"):
                     notes.append(f"（{stripped[2:]}）")
@@ -181,7 +188,8 @@ class ToolButler:
 
     @staticmethod
     def _compose(reply: str, must_show: list[str], notes: list[str]) -> str:
-        lines = [reply] + [m for m in must_show if m.strip() not in reply]
+        # A sign-in link counts as shown when its address is in the reply, whatever words surround it.
+        lines = [reply] + [m for m in must_show if (m.strip().splitlines()[-1] if m.startswith("🔗") else m.strip()) not in reply]
         lines += [n for n in notes if n[1:-1] not in reply]
         return "\n".join(line for line in lines if line)
 

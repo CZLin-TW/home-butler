@@ -77,6 +77,16 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - 2026-12-02 開啟時，effort 預設（high）一則要一分鐘左右；`ASSISTANT_EFFORT=low` 後明顯變快（使用者實測）。
 - 舊的那套在工具式開給全家、穩定之後才刪。
 
+## Google 日曆同步
+
+設計在 [管家升級計畫](docs/assistant-upgrade-plan.md) §3–4；程式 `domain/accounts.py`（連結、加密的權杖、更新權杖）、`domain/todos/calendar.py`（同步）、`integrations/google_calendar.py`、`api/oauth.py`（登入後回來的頁面）。
+
+- 四個環境變數一起設才開啟：`GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`PUBLIC_URL`（HB 自己的 https 網址）、`ACCOUNT_KEY`（加密權杖的 Fernet 金鑰，44 字）。Google 那邊的重新導向網址是 `PUBLIC_URL` 加 `/v2/oauth/google/callback`。
+- 權限只要 `calendar.app.created`：HB 自己建的「待辦」日曆可以讀寫，看不到成員的其他日曆。
+- 成員在 LINE 跟工具式管家說「連結 Google 日曆」拿到 15 分鐘內有效的登入連結；取消連結會撤銷授權，「待辦」日曆留著，再連結時沿用。
+- 每 60 秒同步一次（`calendar_sync` 工作），沒有即時通知：兩邊的變動最慢約一分鐘到另一邊。規則見 `calendar.py` 開頭；重點：一個 Google 重複系列在 HB 一次只有一筆；完成的事件標題前加 ✅、不會再帶回來；Notion 來的待辦與沒有日期的待辦不同步；只同步指派給本人的待辦。
+- Google 拒絕授權（例如在 Google 那邊撤銷）時，帳號標成失效並用 LINE 通知本人一次（算推播額度），之後不重試。
+
 ## 推上 `main` 會觸發哪些事
 
 | 對象 | 什麼變動會觸發 |

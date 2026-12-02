@@ -74,6 +74,13 @@ class Settings:
     assistant_tools_for: frozenset = frozenset()
     assistant_effort: str = ""
     assistant_tools_model: str = "claude-sonnet-5-5"          # the tool-based butler's own model (ASSISTANT_TOOLS_MODEL)
+    # Google Calendar sync (docs/assistant-upgrade-plan.md §3–4). All four set, or none: the OAuth client made
+    # in Google Cloud, this service's own https address (the sign-in comes back to it), and the key that
+    # encrypts the linked accounts' tokens (a Fernet key: 44 characters, made once and kept).
+    google_client_id: str = ""
+    google_client_secret: str = field(default="", repr=False)
+    public_url: str = ""
+    account_key: str = field(default="", repr=False)
     # Where the Dashboard runs: the system's version number is read from it (the butler can tell it).
     dashboard_url: str = ""
     weather_api_key: str = field(default="", repr=False)      # 中央氣象署 open data
@@ -92,6 +99,10 @@ class Settings:
     default_light_area: str = ""                              # the lighting area to-do reminders use by default
     # A trial copy sets SCHEDULES=0: no automatic shutdowns are made and nothing due is sent.
     schedules_enabled: bool = True
+
+    @property
+    def google_calendar(self) -> bool:
+        return bool(self.google_client_id)
 
     def keys(self) -> list[tuple[str, str, str]]:
         """(kind, label, key) for every key set in the environment."""
@@ -120,6 +131,10 @@ class Settings:
             assistant_tools_for=frozenset(n.strip() for n in _text(env, "ASSISTANT_TOOLS_FOR").split(",") if n.strip()),
             assistant_effort=_text(env, "ASSISTANT_EFFORT"),
             assistant_tools_model=_text(env, "ASSISTANT_TOOLS_MODEL", cls.assistant_tools_model),
+            google_client_id=_text(env, "GOOGLE_OAUTH_CLIENT_ID"),
+            google_client_secret=_text(env, "GOOGLE_OAUTH_CLIENT_SECRET"),
+            public_url=_text(env, "PUBLIC_URL").rstrip("/"),
+            account_key=_text(env, "ACCOUNT_KEY"),
             dashboard_url=_text(env, "DASHBOARD_URL").rstrip("/"),
             weather_api_key=_text(env, "CWA_API_KEY"),
             daily_push_hour=_int(env, "DAILY_PUSH_HOUR", cls.daily_push_hour, 0, 23),
@@ -144,6 +159,13 @@ class Settings:
             raise SettingsError("The LINE butler needs ANTHROPIC_API_KEY")
         if settings.assistant_effort not in ("", "low", "medium", "high"):
             raise SettingsError("ASSISTANT_EFFORT must be low, medium or high")
+        google = (settings.google_client_id, settings.google_client_secret, settings.public_url, settings.account_key)
+        if any(google) and not all(google):
+            raise SettingsError("GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, PUBLIC_URL and ACCOUNT_KEY go together")
+        if settings.public_url and not settings.public_url.startswith("https://"):
+            raise SettingsError("PUBLIC_URL must start with https://")
+        if settings.account_key and len(settings.account_key) != 44:
+            raise SettingsError("ACCOUNT_KEY must be a Fernet key (44 characters)")
         lengths = [value for _, _, value in settings.keys()]
         if any(not 24 <= len(value) <= 200 for value in lengths) or len(set(lengths)) != len(lengths):
             raise SettingsError("Every key must be 24 to 200 characters and different from the others")

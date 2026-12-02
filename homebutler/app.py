@@ -10,8 +10,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 
-from homebutler.api import (devices_page, devices_relay, home, home_assistant, household, lighting, line, pairing, schedules,
-                            sign_in, telemetry)
+from homebutler.api import (devices_page, devices_relay, home, home_assistant, household, lighting, line, oauth, pairing,
+                            schedules, sign_in, telemetry)
 from homebutler.api.auth import Caller, caller
 from homebutler.domain import households
 from homebutler.integrations.ha.link import Link
@@ -107,6 +107,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
     app.include_router(schedules.router)
     app.include_router(line.router)
     app.include_router(pairing.router)
+    app.include_router(oauth.router)
     for module in (sign_in, household, home, devices_page, lighting):
         app.include_router(module.router)
     from homebutler.domain.remotes import Guard
@@ -152,6 +153,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         from homebutler.jobs.daily import DailySummary
         jobs.add("daily_summary", 300, DailySummary(app.state.butler_services, butler.claude, app.state.line,
                                                     settings.daily_push_hour).run)
+    if settings.google_calendar:
+        import httpx
+        from homebutler.domain.accounts import Accounts
+        from homebutler.domain.todos.calendar import CalendarSync
+        from homebutler.integrations.google_calendar import GoogleOAuth
+        google_http = httpx.Client()
+        app.state.accounts = Accounts(store, GoogleOAuth(settings.google_client_id, settings.google_client_secret, settings.public_url,
+                                                         google_http),
+                                      settings.account_key, settings.timezone, google_http, getattr(app.state, "line", None))
+        app.state.butler_services.accounts = app.state.accounts
+        jobs.add("calendar_sync", 60, CalendarSync(store, app.state.accounts, zone, settings.timezone).run)
     _background_jobs(app, jobs, settings, store, link, commands, zone)
 
     @app.api_route("/", methods=["GET", "HEAD"])

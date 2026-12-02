@@ -31,6 +31,8 @@
 
 **進度**：第一段的程式 2026-12-02 寫完（`assistant/tools.py`、`tool_prompt.py`、`domain/memory.py`、遷移 `0013`），離線測試通過，還沒上線；
 上線方式是在 Render 設 `ASSISTANT_TOOLS_FOR`（先只填使用者本人），見 `AGENTS.md`「LINE 管家」。
+第二、三段（Google 帳號連結與日曆雙向同步）的程式 2026-12-02 寫完：第一版不用 Google 的即時通知，改成每 60 秒同步一次（使用者同意）；
+權限用 `calendar.app.created`，只碰 HB 自己建的日曆。開啟方式見 `AGENTS.md`「Google 日曆同步」。
 
 每一段可以單獨上線、單獨退回：
 

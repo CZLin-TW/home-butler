@@ -23,6 +23,18 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(Settings.from_env({}).assistant_tools_for, frozenset())
         self.assertEqual(Settings.from_env({"ASSISTANT_TOOLS_FOR": " 爸, 媽 ,"}).assistant_tools_for, frozenset({"爸", "媽"}))
 
+    def test_google_calendar_needs_all_four_settings(self):
+        full = {"GOOGLE_OAUTH_CLIENT_ID": "id", "GOOGLE_OAUTH_CLIENT_SECRET": "secret", "PUBLIC_URL": "https://hb.example/",
+                "ACCOUNT_KEY": "k" * 44}
+        self.assertFalse(Settings.from_env({}).google_calendar)
+        settings = Settings.from_env(full)
+        self.assertTrue(settings.google_calendar)
+        self.assertEqual(settings.public_url, "https://hb.example")
+        for broken in ({**full, "ACCOUNT_KEY": ""}, {**full, "PUBLIC_URL": "http://hb.example"}, {**full, "ACCOUNT_KEY": "short"}):
+            with self.assertRaises(SettingsError):
+                Settings.from_env(broken)
+        self.assertNotIn("secret", repr(settings)); self.assertNotIn("k" * 44, repr(settings))
+
     def test_secrets_stay_out_of_the_text_form(self):
         settings = Settings.from_env({"DASHBOARD_ASSERTION_KEY": "k" * 40, "SPREADSHEET_ID": "s", "GOOGLE_CREDENTIALS": "{secret}"})
         self.assertNotIn("k" * 40, repr(settings)); self.assertNotIn("{secret}", repr(settings))
