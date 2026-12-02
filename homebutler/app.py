@@ -46,7 +46,9 @@ def _background_jobs(app, jobs, settings, store, link, commands, zone) -> None:
         if getattr(app.state, "accounts", None) is not None:
             from homebutler.domain.notion_calendar import NotionCalendar
             calendar = NotionCalendar(app.state.accounts, zone, settings.timezone)
-        jobs.add("notion", 120, lambda: todo_jobs.notion_sync(store, notion, zone, calendar=calendar, keep=app.state.notion_read))
+        desk = app.state.butler_services.leave_desk
+        jobs.add("notion", 120, lambda: todo_jobs.notion_sync(store, notion, zone, calendar=calendar, keep=app.state.notion_read,
+                                                              after_read=desk.after_read if desk else None))
     backup = None
     if settings.backup_folder:
         import httpx
@@ -182,8 +184,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         app.state.butler_services.notion_link = app.state.notion_link
         if settings.notion_leave_source:
             from homebutler.domain.leave_desk import LeaveDesk
-            app.state.butler_services.leave_desk = LeaveDesk(app.state.notion_link, settings.notion_leave_source,
-                                                             settings.notion_leave_template, zone, app.state.notion_read)
+            desk = app.state.butler_services.leave_desk = LeaveDesk(app.state.notion_link, settings.notion_leave_source,
+                                                                    settings.notion_leave_template, zone, app.state.notion_read)
+            desk.say = app.state.notion_link._push
         jobs.add("notion_link", 3600, app.state.notion_link.remind_expiring)
         # A change to someone's to-dos goes to their Google calendar a moment later, not at the next minute.
         store.revisions.listen(lambda kinds, members: calendar_sync.nudge(members) if "todos" in kinds else None)

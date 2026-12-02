@@ -9,7 +9,9 @@ without a time for a whole day (or with times for part of a day), the 休假 tem
 after writing, the page is read back and its time compared with what was meant (MCP leaves the time zone
 unstated); a mismatch is said at once. Cancelling moves the member's leave on that day to Notion's Trash
 (it can be restored there). Which leave exists is read from the Notion job's latest read (formula values
-are only readable there, not over MCP).
+are only readable there, not over MCP), plus what HB itself just wrote or cancelled, since that read can be up
+to two minutes old. When a read first shows a page HB wrote, it checks that the company's 名稱分析 counts it
+as leave and tells the member once if it does not.
 """
 from __future__ import annotations
 
@@ -56,17 +58,20 @@ class LeaveDesk:
         self.notion_read, self.clock = notion_read, clock
         self.pending: dict[int, Proposal] = {}
         self.lock = threading.Lock()
+        self.written: dict[int, dict[str, tuple]] = {}     # member → page id → (start, end), until a read shows it
+        self.cancelled: dict[int, set] = {}                # member → page ids moved to Trash, until a read drops them
+        self.say = None                                    # (member id, text) → LINE, for the check after a read
 
     # ── what is there ──────────────────────────────────────────────────────
 
     def my_leave(self, member_id: int, today: date) -> list[tuple[str, datetime, datetime]]:
-        """(page id, start, end) of the member's leave from today on, as last read from Notion."""
+        """(page id, start, end) of the member's leave from today on: as last read from Notion, with what HB
+        just wrote added and what it just cancelled left out."""
         read = self.notion_read.get(member_id)
-        if read is None:
-            return []
-        items, filters = read
+        items, filters = read if read is not None else ([], "")
         mine = [(k, v) for k, v in leave_rules.parse_filters(filters) if not v.startswith("!")]
-        found = []
+        gone = {p.replace("-", "") for p in self.cancelled.get(member_id, set())}
+        found = [(page, start, end) for page, (start, end) in self.written.get(member_id, {}).items() if end.date() >= today]
         for item in items:
             span = item.get("Date") if isinstance(item.get("Date"), dict) else None
             if not span or leave_rules.LEAVE_MARK not in str(item.get(leave_rules.LEAVE_FIELD) or ""):
@@ -74,9 +79,24 @@ class LeaveDesk:
             if not leave_rules.matches(item, mine):
                 continue
             times = leave_rules._span(span.get("start") or "", span.get("end"), self.zone)
-            if times and times[1].date() >= today:
+            page = item["_page_id"].replace("-", "")
+            if times and times[1].date() >= today and page not in gone and all(page != f[0].replace("-", "") for f in found):
                 found.append((item["_page_id"], times[0], times[1]))
         return sorted(found, key=lambda f: f[1])
+
+    def after_read(self, member_id: int, items: list[dict]) -> None:
+        """Called by the Notion job with each fresh read: what HB wrote is now in it (and is it counted as
+        leave?), what it cancelled is now gone."""
+        seen = {item.get("_page_id", "").replace("-", ""): item for item in items}
+        for page in list(self.written.get(member_id, {})):
+            item = seen.get(page.replace("-", ""))
+            if item is None:
+                continue
+            del self.written[member_id][page]
+            if leave_rules.LEAVE_MARK not in str(item.get(leave_rules.LEAVE_FIELD) or "") and self.say:
+                self.say(member_id, "⚠️ 剛寫進公司行事曆的休假，公司的「名稱分析」沒有把它算成休假，"
+                                    "每晚的提醒會認不出來。請到 Notion 看一下那筆，或告訴管理員。")
+        self.cancelled[member_id] = {p for p in self.cancelled.get(member_id, set()) if p.replace("-", "") in seen}
 
     def listing(self, member_id: int, today: date) -> str:
         found = self.my_leave(member_id, today)
@@ -143,6 +163,9 @@ class LeaveDesk:
         try:
             if found.action == "cancel":
                 self.link.tool(member_id, "notion-delete-pages", {"page_ids": found.page_ids, "user_confirmed": True})
+                self.cancelled.setdefault(member_id, set()).update(found.page_ids)
+                for page in found.page_ids:
+                    self.written.get(member_id, {}).pop(page, None)
                 return "✅ 已取消那天的休假（在 Notion 的垃圾桶，可以還原）"
             page = {"properties": found.properties}
             if self.template:
@@ -157,8 +180,15 @@ class LeaveDesk:
         pages = made.get("pages") or []
         if not pages:
             return "⚠️ Notion 回覆的內容看不出有沒有寫入，請到公司行事曆確認一下"
-        note = self._check(member_id, pages[0].get("id", ""), found.expected)
+        page_id = pages[0].get("id", "")
+        if page_id:
+            self.written.setdefault(member_id, {})[page_id] = self._span_of(found.properties)
+        note = self._check(member_id, page_id, found.expected)
         return f"✅ 已寫進公司行事曆：{found.label}{note}"
+
+    def _span_of(self, properties: dict) -> tuple[datetime, datetime]:
+        found = leave_rules._span(properties["date:Date:start"], properties.get("date:Date:end"), self.zone)
+        return found
 
     def _check(self, member_id: int, page_id: str, expected) -> str:
         """Read the new page back and compare its time with what was meant."""

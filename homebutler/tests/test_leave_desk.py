@@ -104,3 +104,30 @@ class DeskTests(unittest.TestCase):
         self.link.tool = refuse
         self.desk.propose(1, 10, "add", "2026-12-09")
         self.assertTrue(self.desk.confirm(1, 11).startswith("❌ Notion 沒有接受"))
+
+    def test_what_was_just_written_can_be_cancelled_before_notion_is_read_again(self):
+        self.read[1] = ([], FILTER)
+        self.desk.propose(1, 10, "add", "2026-12-04", "10:00", "12:00")
+        self.link.readback = {"date:Date:start": "2026-12-04T02:00:00.000Z", "date:Date:end": "2026-12-04T04:00:00.000Z"}
+        self.desk.confirm(1, 11)
+        self.assertIn("12/4（五） 10:00–12:00", self.desk.listing(1, NOW.astimezone(ZONE).date()))
+        self.assertTrue(self.desk.propose(1, 12, "cancel", "2026-12-04").startswith("📝 要取消"))
+        self.desk.confirm(1, 13)
+        self.assertEqual(self.link.calls[-1], ("notion-delete-pages", {"page_ids": ["new-page"], "user_confirmed": True}))
+        self.read[1] = ([leave_item("new-page", "2026-12-04T10:00:00.000+08:00", "2026-12-04T12:00:00.000+08:00")], FILTER)
+        self.assertIn("沒有你接下來的休假", self.desk.listing(1, NOW.astimezone(ZONE).date()))   # the old read still had it
+        self.desk.after_read(1, [])
+        self.assertEqual(self.desk.cancelled[1], set())
+
+    def test_a_read_shows_whether_the_company_counts_it_as_leave(self):
+        told = []
+        self.desk.say = lambda member_id, text: told.append(text)
+        self.desk.propose(1, 10, "add", "2026-12-04")
+        self.desk.confirm(1, 11)
+        self.desk.after_read(1, [])                                         # not in the read yet: nothing to say
+        self.assertEqual(told, [])
+        self.desk.after_read(1, [{**leave_item("new-page", "2026-12-04"), "名稱分析": ""}])
+        self.assertEqual(len(told), 1)
+        self.desk.after_read(1, [{**leave_item("new-page", "2026-12-04"), "名稱分析": ""}])
+        self.assertEqual(len(told), 1)                                      # once
+
