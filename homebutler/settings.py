@@ -69,6 +69,10 @@ class Settings:
     line_channel_token: str = field(default="", repr=False)
     anthropic_api_key: str = field(default="", repr=False)
     assistant_model: str = "claude-sonnet-5"
+    # The tool-based butler (assistant/tools.py), for these members by name ("*": everyone); the others keep
+    # the old one. Empty: nobody. ASSISTANT_EFFORT optionally sets how hard it thinks (low/medium/high).
+    assistant_tools_for: frozenset = frozenset()
+    assistant_effort: str = ""
     # Where the Dashboard runs: the system's version number is read from it (the butler can tell it).
     dashboard_url: str = ""
     weather_api_key: str = field(default="", repr=False)      # 中央氣象署 open data
@@ -112,6 +116,8 @@ class Settings:
             line_channel_token=_text(env, "LINE_CHANNEL_ACCESS_TOKEN"),
             anthropic_api_key=_text(env, "ANTHROPIC_API_KEY"),
             assistant_model=_text(env, "ASSISTANT_MODEL", cls.assistant_model),
+            assistant_tools_for=frozenset(n.strip() for n in _text(env, "ASSISTANT_TOOLS_FOR").split(",") if n.strip()),
+            assistant_effort=_text(env, "ASSISTANT_EFFORT"),
             dashboard_url=_text(env, "DASHBOARD_URL").rstrip("/"),
             weather_api_key=_text(env, "CWA_API_KEY"),
             daily_push_hour=_int(env, "DAILY_PUSH_HOUR", cls.daily_push_hour, 0, 23),
@@ -134,6 +140,8 @@ class Settings:
             raise SettingsError("LINE_CHANNEL_SECRET and LINE_CHANNEL_ACCESS_TOKEN go together")
         if settings.line_channel_secret and not settings.anthropic_api_key:
             raise SettingsError("The LINE butler needs ANTHROPIC_API_KEY")
+        if settings.assistant_effort not in ("", "low", "medium", "high"):
+            raise SettingsError("ASSISTANT_EFFORT must be low, medium or high")
         lengths = [value for _, _, value in settings.keys()]
         if any(not 24 <= len(value) <= 200 for value in lengths) or len(set(lengths)) != len(lengths):
             raise SettingsError("Every key must be 24 to 200 characters and different from the others")

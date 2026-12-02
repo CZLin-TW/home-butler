@@ -61,6 +61,11 @@ def flatten(entry) -> dict:
         if isinstance(value, str) and not value.strip():
             continue
         data[pair["key"]] = coerce(pair["key"], value)
+    return nest_schedule(data)
+
+
+def nest_schedule(data: dict) -> dict:
+    """A schedule's command arguments, given flat, become the params / params_new the handlers expect."""
     if data.get("action") == "add_schedule":
         data["params"] = {k: data.pop(k) for k in SCHEDULE_CMD_KEYS if k in data}
     elif data.get("action") == "modify_schedule":

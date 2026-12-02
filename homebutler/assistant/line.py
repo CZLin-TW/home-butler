@@ -5,9 +5,11 @@
 2. A six-digit code (optionally after 登入, spaces or dashes allowed, full-width digits too) approves a
    Dashboard sign-in, without Claude.
 3. `@all <message>` goes to every active member.
-4. 查看風格／我的風格／目前風格 shows the member's butler style, without Claude.
-5. Anything else goes to the butler; the reply is sent, then the turn is remembered and any notices
-   (for example to someone a to-do was assigned to) are pushed.
+4. 查看風格／我的風格／目前風格 shows the member's butler style (the default one's wording when they have
+   none) and what the butler remembers about them, without Claude.
+5. Anything else goes to the butler (the tool-based one for the members it is turned on for); the reply
+   is sent, then the turn is remembered and any notices (for example to someone a to-do was assigned to)
+   are pushed. A reply LINE no longer accepts (the token lasts about a minute) goes out as a push instead.
 """
 from __future__ import annotations
 
@@ -15,7 +17,9 @@ import logging
 import re
 
 from homebutler.assistant.actions import Turn
-from homebutler.domain import conversation, members, pairing
+from homebutler.assistant.prompt import DEFAULT_STYLE
+from homebutler.domain import conversation, memory, members, pairing
+from homebutler.integrations.line import LineError
 from homebutler.store.models import Member
 
 log = logging.getLogger("homebutler.line")
@@ -31,8 +35,8 @@ def login_code(text: str) -> str | None:
 
 
 class LineBot:
-    def __init__(self, butler, line):
-        self.butler, self.line = butler, line
+    def __init__(self, butler, line, tool_butler=None, uses_tools=lambda name: False):
+        self.butler, self.line, self.tool_butler, self.uses_tools = butler, line, tool_butler, uses_tools
 
     @property
     def store(self):
@@ -47,6 +51,7 @@ class LineBot:
                 reply = "❌ 僅限已啟用的家庭成員使用。"
             else:
                 member_id, name, style = member.id, member.name, member.butler_style.strip()
+                notes = memory.listing(memory.notes(s, member))
         if member is None:
             self.line.reply(reply_token, reply)
             return
@@ -62,16 +67,22 @@ class LineBot:
             self._broadcast(reply_token, name, text.strip()[4:].strip(), now)
             return
         if text.strip() in STYLE_WORDS:
-            self.line.reply(reply_token, f"📝 您目前的自訂風格：\n{style}" if style else "📝 您目前沒有自訂風格，使用預設管家風格。")
+            shown = f"📝 您目前的自訂風格：\n{style}" if style else f"📝 您目前沒有自訂風格，使用預設管家風格：\n{DEFAULT_STYLE}"
+            self.line.reply(reply_token, shown + (f"\n\n🧠 我記得的事：\n{notes}" if notes else ""))
             return
         self.line.loading(line_user_id)
-        turn = Turn(self.butler.services, member_id, name)
+        butler = self.tool_butler if self.tool_butler is not None and self.uses_tools(name) else self.butler
+        turn = Turn(butler.services, member_id, name)
         try:
-            reply = self.butler.handle(turn, text)
+            reply = butler.handle(turn, text)
         except Exception:
             log.exception("butler turn failed")
             reply = "抱歉，系統暫時出了點問題，請稍後再試。"
-        self.line.reply(reply_token, reply)
+        try:
+            self.line.reply(reply_token, reply)
+        except LineError:
+            log.warning("reply not accepted (token expired?), pushing it instead")
+            self.line.push(line_user_id, reply)
         with self.store.transaction() as s:
             who = s.get(Member, member_id)
             conversation.save(s, who, "user", text, now)

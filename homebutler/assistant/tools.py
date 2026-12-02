@@ -1,0 +1,172 @@
+"""The tool-based butler (docs/assistant-upgrade-plan.md §2): Claude calls the old actions as tools, sees
+their results and writes the reply after everything ran. Turned on per member (ASSISTANT_TOOLS_FOR); the
+others keep the old pipeline.
+
+What the code guarantees, whatever the model does:
+- A device command goes out at most once per device per message; a second one is answered, not sent
+  (an unknown result is never resent automatically, AGENTS.md).
+- A failure (❌) or a to-do completion/change that did not plainly succeed is shown in the handler's own
+  words, added to the reply when Claude's reply does not already carry it.
+- What was remembered or forgotten is said at the end of the reply.
+- One message stops after ROUNDS requests or SECONDS, so the reply goes out while LINE's reply token is
+  still good (one minute); the member is told what was done so far.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from datetime import timedelta
+
+from homebutler.assistant import actions, context
+from homebutler.assistant.pipeline import TRUTHFUL, WEEKDAY, coerce, nest_schedule
+from homebutler.assistant.prompt import ARG_KEY_TYPES
+from homebutler.assistant.tool_prompt import DEHUMIDIFIER_TOOLS, TOOL_CONTEXT, TOOL_RULES, TOOLS
+from homebutler.domain import conversation, memory
+
+log = logging.getLogger("homebutler.assistant")
+
+ROUNDS = 8
+SECONDS = 45
+HISTORY = 20
+HISTORY_SPAN = timedelta(hours=24)
+DEVICE_KINDS = {"control_ac": ("ac", "空調"), "control_ir": ("ir", "IR 設備"), "control_dehumidifier": (None, "除濕機")}
+TYPES = {"str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": "number"}, "bool": {"type": "boolean"},
+         "intlist": {"type": "array", "items": {"type": "integer"}}}
+ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str"}
+FAILED = "抱歉，系統暫時出了點問題，請稍後再試。"
+NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎？"
+
+
+def tool_definitions(with_dehumidifier: bool) -> list[dict]:
+    found = []
+    for name, description, arguments in TOOLS:
+        if name in DEHUMIDIFIER_TOOLS and not with_dehumidifier:
+            continue
+        found.append({"name": name, "description": description,
+                      "input_schema": {"type": "object", "properties": {a: dict(TYPES[ARG_TYPES[a]]) for a in arguments}}})
+    found[-1]["cache_control"] = {"type": "ephemeral"}
+    return found
+
+
+def _text(response) -> str:
+    return "".join(b.text for b in response.content if getattr(b, "type", None) == "text").strip()
+
+
+def _memory_info(notes) -> str:
+    return ("\n" + memory.listing(notes)) if notes else "目前沒有"
+
+
+class ToolButler:
+    def __init__(self, services: actions.Services, claude, version=lambda: "未知", clock=time.monotonic):
+        self.services, self.claude, self.version, self.clock = services, claude, version, clock
+
+    def _today(self, turn) -> str:
+        local = turn.local
+        return f"{local.strftime('%Y-%m-%d')}（{WEEKDAY[local.weekday()]}）"
+
+    def system(self, turn) -> tuple[list[dict], list[dict]]:
+        """The system blocks (the fixed rules cached, then this message's facts) and the recent conversation."""
+        extra = self.services.extra_actions.get("_devices")
+        state = self.services.link.state()
+        with self.services.store.transaction() as s:
+            member = turn.member(s)
+            facts = TOOL_CONTEXT.format(
+                user_style=context.style(member).strip(), family_info=context.family(s), current_user=member.name,
+                memory_info=_memory_info(memory.notes(s, member)), food_info=context.food_info(s, member),
+                todo_info=context.todo_info(s, member), device_info=context.device_info(s, state, extra() if extra else []),
+                lighting_info=context.lighting_info(s, member), schedule_info=context.schedule_info(s, self.services.zone),
+                today=self._today(turn), now_time=turn.local.strftime("%H:%M"), app_version=self.version())
+            history = conversation.recent(s, member, HISTORY, since=turn.now - HISTORY_SPAN)
+        while history and history[0]["role"] != "user":
+            history.pop(0)
+        system = [{"type": "text", "text": TOOL_RULES, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": facts}]
+        return system, history
+
+    def _device_key(self, turn, name: str, data: dict) -> tuple | None:
+        if name not in DEVICE_KINDS:
+            return None
+        kind, label = DEVICE_KINDS[name]
+        wanted = str(data.get("device_name") or "")
+        if kind:
+            with self.services.store.transaction() as s:
+                found, _ = actions.resolve(s, kind, wanted, label)
+            if found:
+                return name, found
+        return name, wanted
+
+    def run(self, turn, name: str, arguments, sent: set) -> str:
+        data = {"action": name}
+        for key, value in (arguments or {}).items():
+            if isinstance(value, str) and not value.strip():
+                continue
+            data[key] = coerce(key, value)
+        data = nest_schedule(data)
+        if name == "remember":
+            with self.services.store.transaction() as s:
+                return memory.remember(s, turn.member(s), data.get("content"))
+        if name == "forget":
+            with self.services.store.transaction() as s:
+                return memory.forget(s, turn.member(s), data.get("content"))
+        handler = actions.handler(self.services, name)
+        if handler is None or name.startswith("_") or name == "unclear":
+            return f"❌ 沒有「{name}」這個工具"
+        key = self._device_key(turn, name, data)
+        if key is not None and key in sent:
+            return "❌ 這則訊息已經對這台設備送過指令，結果待確認，不再重送；請看一下設備，需要的話再跟我說一次"
+        try:
+            result = handler(turn, data)
+        except Exception:
+            log.exception("tool %s failed", name)
+            result = "❌ 處理時發生錯誤，請稍後再試"
+        if key is not None:
+            sent.add(key)
+        return "（完成）" if result is None else str(result)
+
+    def handle(self, turn: actions.Turn, text: str) -> str:
+        """Never raises; the reply is always something to show."""
+        started = self.clock()
+        system, history = self.system(turn)
+        tools = tool_definitions("control_dehumidifier" in self.services.extra_actions)
+        messages = history + [{"role": "user", "content": text}]
+        sent, results, must_show, notes = set(), [], [], []
+        reply, finished = "", False
+        for _ in range(ROUNDS):
+            left = SECONDS - (self.clock() - started)
+            if left <= 5:
+                break
+            try:
+                response = self.claude.tools_turn(system, tools, messages, timeout=left)
+            except Exception:
+                log.exception("butler request failed")
+                return self._unfinished(results, must_show, notes, FAILED)
+            messages.append({"role": "assistant", "content": response.content})
+            calls = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
+            if response.stop_reason != "tool_use" or not calls:
+                reply, finished = _text(response), True
+                break
+            answers = []
+            for call in calls:
+                result = self.run(turn, call.name, call.input, sent)
+                results.append(result)
+                stripped = result.lstrip()
+                if stripped.startswith("❌") or (call.name in TRUTHFUL and not stripped.startswith("✅")):
+                    must_show.append(result)
+                if call.name in ("remember", "forget") and stripped.startswith("✅ 已"):
+                    notes.append(f"（{stripped[2:]}）")
+                answers.append({"type": "tool_result", "tool_use_id": call.id, "content": result})
+            messages.append({"role": "user", "content": answers})
+        log.info("butler tool results: %s", results)
+        if not finished:
+            return self._unfinished(results, must_show, notes, "⏱️ 處理時間太長，先停在這裡。")
+        return self._compose(reply or ("\n".join(results) if results else NOT_UNDERSTOOD), must_show, notes)
+
+    @staticmethod
+    def _compose(reply: str, must_show: list[str], notes: list[str]) -> str:
+        lines = [reply] + [m for m in must_show if m.strip() not in reply]
+        lines += [n for n in notes if n[1:-1] not in reply]
+        return "\n".join(line for line in lines if line)
+
+    def _unfinished(self, results, must_show, notes, opening: str) -> str:
+        done = [r for r in results if r not in must_show]
+        body = opening + ("\n已做的：\n" + "\n".join(done) if done else "")
+        return self._compose(body, must_show, notes)

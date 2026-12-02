@@ -30,7 +30,8 @@ homebutler/
   store/             SQLAlchemy 資料表（models.py）與 Alembic 版本（migrations/）；PostgreSQL 用 schema hb，每張表開 RLS
   domain/            規則本身（待辦、食品、設備、排程與自動關機、成員、金鑰、配對、對話）
   integrations/      外部服務（HA 連線、LINE、試算表設定同步、Notion、天氣）
-  assistant/         LINE 管家：提示詞（逐字沿用舊版，改之前先問使用者）、動作、回覆規則
+  assistant/         LINE 管家：提示詞（逐字沿用舊版，改之前先問使用者）、動作、回覆規則；
+                     工具式管家在 tools.py 與 tool_prompt.py（見下方「LINE 管家」）
   api/               路由：Dashboard 的 /v2、HA 的 WebSocket、LINE webhook、監控回報
   jobs/              背景工作（排程、提醒、Notion、每日推播、告警、備份、設定同步）
   dehumidifier/      除濕機隔離模組；modules.py 列出可選模組，核心不直接 import 它們
@@ -58,6 +59,18 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - **LINE 推播額度**：免費方案每月 200 則。告警只在狀態翻轉時推播；不要加「每次檢查都推」的東西。
 - **空調目標是整數 16–30°C**；半度輸入四捨五入，其餘小數拒絕。
 - **禁止用家裡的實體家電做測試。**測試用假的 HA、假的雲端服務；試跑環境不送排程、不發 LINE。
+
+## LINE 管家
+
+兩套並存（2026-12，設計在 [管家升級計畫](docs/assistant-upgrade-plan.md)）：
+
+- **舊的**（`pipeline.py`）：一次呼叫回 JSON 動作清單，執行後由第二次呼叫整理查詢結果。沒列在 `ASSISTANT_TOOLS_FOR` 的成員用它。
+- **工具式**（`tools.py`）：Claude 把舊動作當工具呼叫、看到結果才寫回覆；對話帶最近 24 小時內最多 20 則；每人有「記住的事」（`member_memories`，`domain/memory.py`，上限 30 筆）。
+  由環境變數 `ASSISTANT_TOOLS_FOR` 依成員名稱開啟（逗號分隔，`*` 是全部）；`ASSISTANT_EFFORT` 選填（low／medium／high）。
+  提示詞在 `tool_prompt.py`，使用者 2026-12-02 同意的版本（`docs/assistant-prompt-draft.md`），改之前先問。
+  程式保證（不靠提示詞）：同一則訊息同一台設備只送一次指令；❌ 與沒有明確成功的待辦完成／修改照處理結果原文附上；記下／忘記會在回覆最後註明；一則訊息最多 8 次請求、約 45 秒（LINE 回覆權杖約一分鐘）。
+- 兩套都適用：回覆被 LINE 拒收（權杖過期）時改用推播（算額度）；「我的風格」沒有自訂時顯示預設風格的內容，並列出記住的事。
+- 舊的那套在工具式開給全家、穩定之後才刪。
 
 ## 推上 `main` 會觸發哪些事
 

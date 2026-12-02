@@ -1,0 +1,172 @@
+from types import SimpleNamespace
+
+from homebutler.assistant import tools as tool_module
+from homebutler.assistant.line import LineBot
+from homebutler.assistant.prompt import DEFAULT_STYLE
+from homebutler.assistant.tool_prompt import TOOL_RULES
+from homebutler.assistant.tools import ToolButler
+from homebutler.domain import memory
+from homebutler.integrations.line import LineError
+from homebutler.store.models import FoodItem, Member, MemberMemory
+from homebutler.tests.test_assistant import Base, FakeLine
+
+
+def use(_tool, _id="t1", **arguments):
+    return SimpleNamespace(type="tool_use", id=_id, name=_tool, input=arguments)
+
+
+def say(text):
+    return SimpleNamespace(type="text", text=text)
+
+
+def step(*blocks):
+    stop = "tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn"
+    return SimpleNamespace(stop_reason=stop, content=list(blocks))
+
+
+class FakeToolClaude:
+    def __init__(self):
+        self.steps, self.requests = [], []
+
+    def tools_turn(self, system, tools, messages, timeout):
+        self.requests.append((system, tools, list(messages), timeout))
+        found = self.steps.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+
+class Clock:
+    def __init__(self):
+        self.now, self.per_call = 0.0, 0.0
+
+    def __call__(self):
+        value = self.now
+        self.now += self.per_call
+        return value
+
+
+class ToolBase(Base):
+    def setUp(self):
+        super().setUp()
+        self.tool_claude, self.clock = FakeToolClaude(), Clock()
+        self.tools = ToolButler(self.services, self.tool_claude, lambda: "1.80.0", clock=self.clock)
+        self.bot = LineBot(self.butler, self.line, self.tools, lambda name: name == "爸")
+
+
+class ToolButlerTests(ToolBase):
+    def test_tools_run_and_the_reply_comes_after_their_results(self):
+        self.tool_claude.steps = [step(use("add_food", name="牛奶", quantity=1, unit="瓶", expiry="2026-10-25")),
+                                  step(say("牛奶已登記 🥛"))]
+        self.assertEqual(self.say("買了牛奶"), "牛奶已登記 🥛")
+        with self.store.transaction() as s:
+            self.assertEqual(s.query(FoodItem).count(), 1)
+        _, _, messages, _ = self.tool_claude.requests[1]
+        result = messages[-1]["content"][0]
+        self.assertEqual((result["type"], result["tool_use_id"]), ("tool_result", "t1"))
+        self.assertTrue(result["content"].startswith("✅"))
+
+    def test_the_rules_are_cached_and_the_facts_follow(self):
+        self.tool_claude.steps = [step(say("好的"))]
+        self.say("你好")
+        system, tools, messages, timeout = self.tool_claude.requests[0]
+        self.assertEqual(system[0]["text"], TOOL_RULES)
+        self.assertEqual(system[0]["cache_control"], {"type": "ephemeral"})
+        facts = system[1]["text"]
+        self.assertIn("爸（稱謂：爸爸）", facts)
+        self.assertIn("關於爸你記得的事：目前沒有", facts)
+        self.assertIn("冷氣一（類型：空調，位置：，目前狀態：開機 26°C 冷氣 風速自動）", facts)
+        self.assertIn(DEFAULT_STYLE, facts)
+        names = [t["name"] for t in tools]
+        self.assertIn("remember", names)
+        self.assertNotIn("control_dehumidifier", names)          # the module is not installed here
+        self.assertNotIn("unclear", names)
+        self.assertEqual(tools[-1]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(tools[names.index("add_recurring_todo")]["input_schema"]["properties"]["weekdays"],
+                         {"type": "array", "items": {"type": "integer"}})
+        self.assertEqual(messages, [{"role": "user", "content": "你好"}])
+        self.assertLessEqual(timeout, tool_module.SECONDS)
+
+    def test_a_device_gets_one_command_per_message(self):
+        self.tool_claude.steps = [step(use("control_ac", "a", power="on", temperature=26)),
+                                  step(use("control_ac", "b", device_name="冷氣一", power="on", temperature=26)),
+                                  step(say("冷氣已開 26 度"))]
+        reply = self.say("開冷氣")
+        self.assertEqual(len(self.commands.sent), 1)
+        second = self.tool_claude.requests[2][2][-1]["content"][0]["content"]
+        self.assertIn("不再重送", second)
+        self.assertIn("不再重送", reply)                          # the refusal is shown, not hidden by the reply
+
+    def test_failures_are_shown_in_the_handlers_words(self):
+        self.tool_claude.steps = [step(use("delete_food", name="蛋")), step(say("已劃掉"))]
+        self.assertEqual(self.say("蛋吃完了"), "已劃掉\n❌ 找不到 蛋")
+
+    def test_remembering_is_announced_used_and_shown(self):
+        self.tool_claude.steps = [step(use("remember", content="冷氣習慣 26 度")), step(say("好的")),
+                                  step(say("好")),
+                                  step(use("forget", content="26 度")), step(say("好的，不記了"))]
+        self.assertEqual(self.say("我冷氣都開 26 度"), "好的\n（已記下：冷氣習慣 26 度）")
+        self.say("早")
+        self.assertIn("關於爸你記得的事：\n・冷氣習慣 26 度", self.tool_claude.requests[2][0][1]["text"])
+        self.assertEqual(self.say("我的風格"), f"📝 您目前沒有自訂風格，使用預設管家風格：\n{DEFAULT_STYLE}\n\n🧠 我記得的事：\n・冷氣習慣 26 度")
+        self.assertEqual(self.say("26 度那個不用了"), "好的，不記了\n（已忘記：冷氣習慣 26 度）")
+        with self.store.transaction() as s:
+            self.assertEqual(s.query(MemberMemory).count(), 0)
+
+    def test_a_note_already_in_the_reply_is_not_repeated(self):
+        self.tool_claude.steps = [step(use("remember", content="平日 8 點出門")), step(say("好的\n（已記下：平日 8 點出門）"))]
+        self.assertEqual(self.say("我平日 8 點出門"), "好的\n（已記下：平日 8 點出門）")
+
+    def test_a_long_message_stops_in_time_and_says_what_was_done(self):
+        self.clock.per_call = 15
+        self.tool_claude.steps = [step(use("add_food", "a", name="牛奶")), step(use("add_food", "b", name="蛋")), step(say("不會到這裡"))]
+        reply = self.say("買了牛奶和蛋")
+        self.assertTrue(reply.startswith("⏱️ 處理時間太長，先停在這裡。\n已做的：\n✅"))
+        self.assertEqual(len(self.tool_claude.requests), 2)
+
+    def test_an_api_failure_says_so_and_keeps_what_ran(self):
+        self.tool_claude.steps = [step(use("add_food", name="牛奶")), RuntimeError("down")]
+        reply = self.say("買了牛奶")
+        self.assertTrue(reply.startswith(tool_module.FAILED + "\n已做的：\n✅"))
+
+    def test_only_the_chosen_members_get_the_tool_butler(self):
+        self.claude.answers = [{"actions": [], "reply": "舊的管家"}]
+        self.assertEqual(self.say("你好", user="U2"), "舊的管家")
+        self.assertEqual(self.tool_claude.requests, [])
+
+    def test_a_reply_too_late_for_its_token_is_pushed(self):
+        class LateLine(FakeLine):
+            def reply(self, token, text):
+                raise LineError("expired")
+        self.bot.line = self.line = LateLine()
+        self.tool_claude.steps = [step(say("好的"))]
+        self.bot.message("U1", "token", "你好")
+        self.assertEqual(self.line.pushes, [("U1", "好的")])
+
+
+    def test_the_app_turns_it_on_for_the_named_members_only(self):
+        from homebutler.app import create_app
+        from homebutler.settings import Settings
+        base = dict(database_schema=self.schema, line_channel_secret="s" * 32, line_channel_token="t", anthropic_api_key="k")
+        bot = create_app(Settings(**base), store=self.store, start_jobs=False).state.line_bot
+        self.assertIsNone(bot.tool_butler)
+        bot = create_app(Settings(**base, assistant_tools_for=frozenset({"爸"})), store=self.store, start_jobs=False).state.line_bot
+        self.assertIsInstance(bot.tool_butler, ToolButler)
+        self.assertEqual((bot.uses_tools("爸"), bot.uses_tools("媽")), (True, False))
+        bot = create_app(Settings(**base, assistant_tools_for=frozenset({"*"})), store=self.store, start_jobs=False).state.line_bot
+        self.assertTrue(bot.uses_tools("媽"))
+
+
+class MemoryTests(ToolBase):
+    def test_limits_duplicates_and_ambiguous_forgetting(self):
+        with self.store.transaction() as s:
+            dad = s.get(Member, self.dad)
+            self.assertEqual(memory.remember(s, dad, "  週末不用叫我  "), "✅ 已記下：週末不用叫我")
+            self.assertEqual(memory.remember(s, dad, "週末不用叫我"), "✅ 本來就記得：週末不用叫我")
+            memory.remember(s, dad, "週一倒垃圾")
+            self.assertTrue(memory.forget(s, dad, "週").startswith("❌ 有多筆符合"))
+            self.assertTrue(memory.forget(s, dad, "游泳").startswith("❌ 沒有記著「游泳」"))
+            for n in range(memory.LIMIT - 2):
+                memory.remember(s, dad, f"事情{n}")
+            self.assertTrue(memory.remember(s, dad, "再一件").startswith("❌ 記住的事已經有"))
+            self.assertEqual(memory.notes(s, s.get(Member, self.mom)), [])

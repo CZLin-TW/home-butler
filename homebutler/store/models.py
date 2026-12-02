@@ -420,6 +420,17 @@ class Schedule(Base):
 
 # ── The butler ────────────────────────────────────────────────────────────────
 
+class MemberMemory(Base):
+    """Something the butler was told to remember about a member (a habit, a preference). Only that member's
+    own conversations see it; the member can list and remove it through the butler."""
+    __tablename__ = "member_memories"
+    __table_args__ = (Index("ix_member_memories_member", "member_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class ConversationMessage(Base):
     """What a member and the butler said on LINE; the last few turns are the butler's context."""
     __tablename__ = "conversation_messages"

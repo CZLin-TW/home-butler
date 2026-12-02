@@ -1,10 +1,11 @@
-"""The three Claude calls, as in the old system (conversation.py):
+"""The three Claude calls, as in the old system (conversation.py), and the tool-based butler's step:
 
 - `parse`: the member's message → {"actions": [...], "reply": ...}, with adaptive thinking and the answer
   forced into ACTION_SCHEMA (constrained decoding), so it can never come back as prose. If the API ever
   refuses the schema, it falls back to no schema and no thinking, and says so in the log.
 - `phrase`: turns query results into a natural reply (to-dos by date, food by expiry, other short).
 - `notify`: the daily summary message.
+- `tools_turn`: one request of the tool-based butler (assistant/tools.py).
 """
 from __future__ import annotations
 
@@ -21,8 +22,8 @@ def _text(response) -> str:
 
 
 class Claude:
-    def __init__(self, model: str, client=None, api_key: str = ""):
-        self.model, self._client, self.api_key = model, client, api_key
+    def __init__(self, model: str, client=None, api_key: str = "", effort: str = ""):
+        self.model, self._client, self.api_key, self.effort = model, client, api_key, effort
 
     @property
     def client(self):
@@ -46,6 +47,13 @@ class Claude:
             text = text.split("```")[1]
             text = text[4:] if text.startswith("json") else text
         return text.strip()
+
+    def tools_turn(self, system: list[dict], tools: list[dict], messages: list[dict], timeout: float):
+        """One step of the tool-based butler (assistant/tools.py): the raw response, tool calls and all.
+        Errors are raised; the caller decides what to tell the member."""
+        extra = {"output_config": {"effort": self.effort}} if self.effort else {}
+        return self.client.with_options(timeout=timeout, max_retries=1).messages.create(
+            model=self.model, max_tokens=4000, thinking={"type": "adaptive"}, system=system, tools=tools, messages=messages, **extra)
 
     def phrase(self, question: str, data: str, actions: set, style: str, today: str) -> str:
         if "query_todo" in actions:

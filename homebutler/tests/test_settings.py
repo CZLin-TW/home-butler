@@ -13,11 +13,15 @@ class SettingsTests(unittest.TestCase):
         for env, word in [({"CONFIG_CHECK_SECONDS": "x"}, "CONFIG_CHECK_SECONDS"), ({"CONFIG_CHECK_SECONDS": "5"}, "CONFIG_CHECK_SECONDS"),
                           ({"DASHBOARD_ASSERTION_KEY": "short-secret"}, "DASHBOARD_ASSERTION_KEY"),
                           ({"SPREADSHEET_ID": "abc"}, "GOOGLE_CREDENTIALS"), ({"DATABASE_SCHEMA": "public"}, "DATABASE_SCHEMA"),
-                          ({"DATABASE_SCHEMA": "a;b"}, "DATABASE_SCHEMA")]:
+                          ({"DATABASE_SCHEMA": "a;b"}, "DATABASE_SCHEMA"), ({"ASSISTANT_EFFORT": "max"}, "ASSISTANT_EFFORT")]:
             with self.assertRaises(SettingsError) as raised:
                 Settings.from_env(env)
             self.assertIn(word, str(raised.exception))
             self.assertNotIn("short-secret", str(raised.exception))
+
+    def test_the_tool_butler_is_chosen_by_member_name(self):
+        self.assertEqual(Settings.from_env({}).assistant_tools_for, frozenset())
+        self.assertEqual(Settings.from_env({"ASSISTANT_TOOLS_FOR": " 爸, 媽 ,"}).assistant_tools_for, frozenset({"爸", "媽"}))
 
     def test_secrets_stay_out_of_the_text_form(self):
         settings = Settings.from_env({"DASHBOARD_ASSERTION_KEY": "k" * 40, "SPREADSHEET_ID": "s", "GOOGLE_CREDENTIALS": "{secret}"})

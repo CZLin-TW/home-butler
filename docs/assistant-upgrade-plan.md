@@ -29,6 +29,9 @@
 
 ## 1. 分段
 
+**進度**：第一段的程式 2026-12-02 寫完（`assistant/tools.py`、`tool_prompt.py`、`domain/memory.py`、遷移 `0013`），離線測試通過，還沒上線；
+上線方式是在 Render 設 `ASSISTANT_TOOLS_FOR`（先只填使用者本人），見 `AGENTS.md`「LINE 管家」。
+
 每一段可以單獨上線、單獨退回：
 
 1. **管家改成工具式＋較長的記憶**（§2）。不碰外部帳號，先確認變聰明了、費用可以接受。
