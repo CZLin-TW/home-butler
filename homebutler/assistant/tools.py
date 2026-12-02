@@ -35,6 +35,7 @@ TYPES = {"str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": 
 ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str"}
 FAILED = "抱歉，系統暫時出了點問題，請稍後再試。"
 NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎？"
+REFUSED = "抱歉，這個要求我沒辦法處理，可以換個說法再試一次。"     # the model's safety check declined
 
 
 def tool_definitions(with_dehumidifier: bool) -> list[dict]:
@@ -142,6 +143,9 @@ class ToolButler:
                 return self._unfinished(results, must_show, notes, FAILED)
             messages.append({"role": "assistant", "content": response.content})
             calls = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
+            if response.stop_reason == "refusal":
+                reply, finished = REFUSED, True
+                break
             if response.stop_reason != "tool_use" or not calls:
                 reply, finished = _text(response), True
                 break

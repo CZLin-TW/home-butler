@@ -124,6 +124,10 @@ class ToolButlerTests(ToolBase):
         self.assertTrue(reply.startswith("⏱️ 處理時間太長，先停在這裡。\n已做的：\n✅"))
         self.assertEqual(len(self.tool_claude.requests), 2)
 
+    def test_a_declined_request_says_so(self):
+        self.tool_claude.steps = [SimpleNamespace(stop_reason="refusal", content=[])]
+        self.assertEqual(self.say("你好"), tool_module.REFUSED)
+
     def test_an_api_failure_says_so_and_keeps_what_ran(self):
         self.tool_claude.steps = [step(use("add_food", name="牛奶")), RuntimeError("down")]
         reply = self.say("買了牛奶")
@@ -152,6 +156,7 @@ class ToolButlerTests(ToolBase):
         self.assertIsNone(bot.tool_butler)
         bot = create_app(Settings(**base, assistant_tools_for=frozenset({"爸"})), store=self.store, start_jobs=False).state.line_bot
         self.assertIsInstance(bot.tool_butler, ToolButler)
+        self.assertEqual((bot.butler.claude.model, bot.tool_butler.claude.model), ("claude-sonnet-5", "claude-sonnet-5-5"))
         self.assertEqual((bot.uses_tools("爸"), bot.uses_tools("媽")), (True, False))
         bot = create_app(Settings(**base, assistant_tools_for=frozenset({"*"})), store=self.store, start_jobs=False).state.line_bot
         self.assertTrue(bot.uses_tools("媽"))

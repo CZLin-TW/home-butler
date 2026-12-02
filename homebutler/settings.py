@@ -73,6 +73,7 @@ class Settings:
     # the old one. Empty: nobody. ASSISTANT_EFFORT optionally sets how hard it thinks (low/medium/high).
     assistant_tools_for: frozenset = frozenset()
     assistant_effort: str = ""
+    assistant_tools_model: str = "claude-sonnet-5-5"          # the tool-based butler's own model (ASSISTANT_TOOLS_MODEL)
     # Where the Dashboard runs: the system's version number is read from it (the butler can tell it).
     dashboard_url: str = ""
     weather_api_key: str = field(default="", repr=False)      # 中央氣象署 open data
@@ -118,6 +119,7 @@ class Settings:
             assistant_model=_text(env, "ASSISTANT_MODEL", cls.assistant_model),
             assistant_tools_for=frozenset(n.strip() for n in _text(env, "ASSISTANT_TOOLS_FOR").split(",") if n.strip()),
             assistant_effort=_text(env, "ASSISTANT_EFFORT"),
+            assistant_tools_model=_text(env, "ASSISTANT_TOOLS_MODEL", cls.assistant_tools_model),
             dashboard_url=_text(env, "DASHBOARD_URL").rstrip("/"),
             weather_api_key=_text(env, "CWA_API_KEY"),
             daily_push_hour=_int(env, "DAILY_PUSH_HOUR", cls.daily_push_hour, 0, 23),

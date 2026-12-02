@@ -140,13 +140,14 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         from homebutler.integrations.line import Line
         from homebutler.integrations.version import DashboardVersion
         app.state.line = Line(settings.line_channel_token, httpx.Client())
-        claude = Claude(settings.assistant_model, api_key=settings.anthropic_api_key, effort=settings.assistant_effort)
+        claude = Claude(settings.assistant_model, api_key=settings.anthropic_api_key)
         version = DashboardVersion(settings.dashboard_url, httpx.Client())
         butler = Butler(app.state.butler_services, claude, version)
         tool_butler, chosen = None, settings.assistant_tools_for
         if chosen:
             from homebutler.assistant.tools import ToolButler
-            tool_butler = ToolButler(app.state.butler_services, claude, version)
+            tool_butler = ToolButler(app.state.butler_services, Claude(settings.assistant_tools_model, api_key=settings.anthropic_api_key,
+                                                                       effort=settings.assistant_effort), version)
         app.state.line_bot = LineBot(butler, app.state.line, tool_butler, lambda name: "*" in chosen or name in chosen)
         from homebutler.jobs.daily import DailySummary
         jobs.add("daily_summary", 300, DailySummary(app.state.butler_services, butler.claude, app.state.line,
