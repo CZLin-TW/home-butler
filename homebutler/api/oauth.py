@@ -1,5 +1,6 @@
 """Where Google sends the member back after they sign in from the butler's link (domain/accounts.py).
-Answers with a small page in the member's language; never shows a token."""
+Answers with a small page in the member's language; never shows a token. Also the privacy page Google's
+consent screen links to (a published OAuth app needs one)."""
 from __future__ import annotations
 
 from html import escape
@@ -27,3 +28,14 @@ async def google_callback(request: Request, state: str = "", code: str = "", err
         return HTMLResponse(PAGE.format(message=escape(message)), status_code=400)
     ok, message = await run_in_threadpool(accounts.finish, state, code)
     return HTMLResponse(PAGE.format(message=escape(message)), status_code=200 if ok else 400)
+
+
+PRIVACY = """家庭管家（HomeButler）是一個家庭自用的系統，只給家庭成員使用。
+<p>連結 Google 日曆時，家庭管家只取得「建立並管理它自己建立的日曆」的權限：它會建立一個「待辦」日曆，只讀寫這個日曆裡的行程，看不到你的其他日曆。
+<p>登入授權加密後存在家庭管家的資料庫，只用來同步你的待辦，不會分享給任何人或用在其他用途。
+<p>隨時可以在 LINE 跟家庭管家說「取消 Google 日曆連結」，或到 Google 帳戶的「第三方應用程式和服務」移除存取權；取消後「待辦」日曆會留在你的 Google 帳戶，由你決定是否刪除。"""
+
+
+@router.get("/privacy", response_class=HTMLResponse)
+def privacy():
+    return HTMLResponse(PAGE.format(message=PRIVACY))

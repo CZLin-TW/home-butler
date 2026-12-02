@@ -357,6 +357,7 @@ class AccountTests(Base):
         app = create_app(Settings(database_schema=self.schema), store=self.store, start_jobs=False)
         with TestClient(app) as client:
             self.assertEqual(client.get("/v2/oauth/google/callback?state=x&code=y").status_code, 404)
+            self.assertIn("只讀寫這個日曆", client.get("/privacy").text)
             app.state.accounts = self.accounts
             self.assertEqual(client.get("/v2/oauth/google/callback?error=access_denied").status_code, 400)
             state = self.accounts.start(self.me).split("state=")[1]
