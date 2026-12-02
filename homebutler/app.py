@@ -42,7 +42,11 @@ def _background_jobs(app, jobs, settings, store, link, commands, zone) -> None:
     if settings.notion_token:
         from homebutler.integrations.notion import Notion
         notion = Notion(settings.notion_token)
-        jobs.add("notion", 300, lambda: todo_jobs.notion_sync(store, notion, zone))
+        calendar = None
+        if getattr(app.state, "accounts", None) is not None:
+            from homebutler.domain.notion_calendar import NotionCalendar
+            calendar = NotionCalendar(app.state.accounts, zone, settings.timezone)
+        jobs.add("notion", 300, lambda: todo_jobs.notion_sync(store, notion, zone, calendar=calendar))
     backup = None
     if settings.backup_folder:
         import httpx
@@ -164,11 +168,6 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
                                       settings.account_key, settings.timezone, google_http, getattr(app.state, "line", None))
         app.state.butler_services.accounts = app.state.accounts
         jobs.add("calendar_sync", 60, CalendarSync(store, app.state.accounts, zone, settings.timezone).run)
-        if settings.notion_token:
-            from homebutler.domain.notion_calendar import NotionCalendar
-            from homebutler.integrations.notion import Notion
-            jobs.add("notion_calendar", 300, NotionCalendar(store, app.state.accounts, Notion(settings.notion_token), zone,
-                                                            settings.timezone).run)
     _background_jobs(app, jobs, settings, store, link, commands, zone)
 
     @app.api_route("/", methods=["GET", "HEAD"])

@@ -2,8 +2,9 @@
 filter without its 「!」 exclusions, so their leave is in it too), with the time spans Notion has, so any
 calendar app shows only theirs instead of the whole company database.
 
-Every five minutes, per member with both a Notion database and a linked Google account: the items from 30
-days back are compared with the copy and it is made to match (added, changed, removed). Each event's id is
+Part of the Notion job (jobs/todos.py, every five minutes): Notion is read once per member, and that one read
+gives both their Notion to-dos and, for a member with a linked Google account, this copy, which is made to
+match it from 30 days back (added, changed, removed). Each event's id is
 the Notion page's id, so no table is needed; its description links back to the page. Changes made in
 Google are put back on the next run: Notion is where these items are edited.
 """
@@ -12,7 +13,6 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, time, timedelta, tzinfo
 
-from homebutler.domain import members
 from homebutler.integrations.google_calendar import GoogleAuthError, GoogleError
 from homebutler.store.models import utcnow
 
@@ -58,37 +58,31 @@ def _same(event: dict, wanted: dict) -> bool:
 
 
 class NotionCalendar:
-    def __init__(self, store, accounts, notion, zone: tzinfo, zone_name: str, clock=utcnow):
-        self.store, self.accounts, self.notion, self.zone, self.zone_name, self.clock = store, accounts, notion, zone, zone_name, clock
+    def __init__(self, accounts, zone: tzinfo, zone_name: str, clock=utcnow):
+        self.accounts, self.zone, self.zone_name, self.clock = accounts, zone, zone_name, clock
 
-    def run(self) -> dict:
-        linked = dict(self.accounts.linked())
-        with self.store.transaction() as s:
-            people = [(m.id, m.notion_database_id, m.notion_filter) for m in members.active(s)
-                      if m.notion_database_id and m.id in linked]
-        totals = {}
-        for member_id, database, filters in people:
-            try:
-                found = self.copy(member_id, database, filters)
-            except GoogleAuthError:
-                continue                                      # accounts.py marked it and told the member
-            except GoogleError as error:
-                if error.status == 404:
-                    self.accounts.forget_calendar(member_id, KEY)
-                log.warning("Notion calendar copy skipped this time (%s)", error)
-                continue
-            for key, value in found.items():
-                if value:
-                    totals[key] = totals.get(key, 0) + value
-        if totals:
-            log.info("Notion calendar copy: %s", totals)
-        return totals
+    def linked(self) -> set[int]:
+        return {member_id for member_id, _ in self.accounts.linked()}
 
-    def copy(self, member_id: int, database: str, filters: str) -> dict:
+    def update(self, member_id: int, entries: list[dict]) -> dict:
+        """Never raises: a Google problem leaves the copy for the next run."""
+        try:
+            found = self.copy(member_id, entries)
+        except GoogleAuthError:
+            return {}                                         # accounts.py marked it and told the member
+        except GoogleError as error:
+            if error.status == 404:
+                self.accounts.forget_calendar(member_id, KEY)
+            log.warning("Notion calendar copy skipped this time (%s)", error)
+            return {}
+        found = {k: v for k, v in found.items() if v}
+        if found:
+            log.info("Notion calendar copy: %s", found)
+        return found
+
+    def copy(self, member_id: int, entries: list[dict]) -> dict:
         today = self.clock().astimezone(self.zone).date()
-        items = self.notion.calendar_items(database, filters, today - BACK)
-        if items is None:
-            return {}                                         # Notion did not answer: leave the copy as it is
+        items = entries
         calendar_id = self.accounts.own_calendar(member_id, KEY, NAME)
         cal = self.accounts.calendar(member_id)
         window_end = today + AHEAD

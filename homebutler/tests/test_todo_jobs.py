@@ -58,8 +58,9 @@ class JobTests(TodoTestBase):
             s.add(Todo(household_id=self.home, title="舊", assignee=mom, source="notion", external_id="old"))
 
         class Client:
-            def upcoming(self, database, filters, today):
-                return [Event("p1", "週會", today, None)] if database == "db-ok" else None
+            def items(self, database, since):
+                return [{"Event": "週會", "Date": {"start": "2026-10-21", "end": None}, "_page_id": "p1", "_url": ""}] \
+                    if database == "db-ok" else None
         totals = jobs.notion_sync(self.store, Client(), TPE, datetime(2026, 10, 21, tzinfo=TPE))
         self.assertEqual((totals["members"], totals["skipped"], totals["added"]), (1, 1, 1))
         with self.store.transaction() as s:

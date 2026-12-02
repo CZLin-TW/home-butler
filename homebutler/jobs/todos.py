@@ -61,22 +61,29 @@ class LightReminders:
         return flashed
 
 
-def notion_sync(store: Store, client, zone: tzinfo, now=None) -> dict:
-    """Each member with a Notion database, fetched outside any transaction; a member whose query failed
-    is left exactly as they were."""
+def notion_sync(store: Store, client, zone: tzinfo, now=None, calendar=None) -> dict:
+    """Each member with a Notion database, read once (from 30 days back) outside any transaction: their
+    Notion to-dos, and for a member with a linked Google account their 「Notion（唯讀）」 calendar
+    (domain/notion_calendar.py, `calendar`). A member whose query failed is left exactly as they were."""
+    from homebutler.domain.notion_calendar import BACK
+    from homebutler.integrations.notion import calendar_entries, upcoming_events
     now = now or datetime.now(zone)
+    today = now.date()
     with store.transaction() as session:
         people = [(m.id, m.notion_database_id, m.notion_filter) for m in members.active(session) if m.notion_database_id]
+    copied = calendar.linked() if calendar is not None else set()
     totals = {"members": 0, "skipped": 0, "added": 0, "updated": 0, "archived": 0}
     for member_id, database, filters in people:
-        events = client.upcoming(database, filters, now.date())
-        if events is None:
+        items = client.items(database, today - BACK)
+        if items is None:
             totals["skipped"] += 1
             continue
         with store.transaction() as session:
             from homebutler.store.models import Member
-            changes = notion.apply(session, session.get(Member, member_id), events)
+            changes = notion.apply(session, session.get(Member, member_id), upcoming_events(items, filters, today))
         totals["members"] += 1
         for key in ("added", "updated", "archived"):
             totals[key] += getattr(changes, key)
+        if member_id in copied:
+            calendar.update(member_id, calendar_entries(items, filters, today - BACK))
     return totals

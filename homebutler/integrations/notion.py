@@ -96,7 +96,7 @@ class Notion:
         self.token = token
         self.client = client or httpx.Client(timeout=15)
 
-    def _items(self, database_id: str, since: date) -> list[dict] | None:
+    def items(self, database_id: str, since: date) -> list[dict] | None:
         """Every page dated on or after `since`, as {property: value} plus _page_id and _url; None when the
         query did not succeed."""
         if not self.token or not database_id:
@@ -120,45 +120,52 @@ class Notion:
         except (httpx.HTTPError, ValueError):
             log.warning("Notion query failed (network)")
             return None
-        items = []
+        found = []
         for page in pages:
             item = {key: _value(prop) for key, prop in page.get("properties", {}).items()}
             item["_page_id"], item["_url"] = str(page.get("id") or ""), str(page.get("url") or "")
-            items.append(item)
-        return items
+            found.append(item)
+        return found
 
     def upcoming(self, database_id: str, filters: str, today: date) -> list[Event] | None:
-        items = self._items(database_id, today)
-        if items is None:
-            return None
-        wanted = parse_filters(filters)
-        events = []
-        for item in items:
-            if not matches(item, wanted):
-                continue
-            span = item.get("Date") if isinstance(item.get("Date"), dict) else {}
-            last = _day(span.get("end")) or _day(span.get("start"))
-            if last is None or last < today:
-                continue
-            event = to_event(item)
-            if event is not None:
-                events.append(event)
-        return sorted(events, key=lambda e: (e.due_date, e.due_time or datetime.min.time()))
+        items = self.items(database_id, today)
+        return None if items is None else upcoming_events(items, filters, today)
 
     def calendar_items(self, database_id: str, filters: str, since: date) -> list[dict] | None:
-        """For the member's 「Notion（唯讀）」 calendar: the same filter without its exclusions (「!」), so
-        what the to-dos leave out on purpose (their leave) is shown too. {"page_id", "title", "start", "end",
-        "url"}, start/end as Notion gives them (a date, or a date and time with its offset)."""
-        items = self._items(database_id, since)
-        if items is None:
-            return None
-        wanted = [(key, value) for key, value in parse_filters(filters) if not value.startswith("!")]
-        found = []
-        for item in items:
-            span = item.get("Date") if isinstance(item.get("Date"), dict) else {}
-            last = _day(span.get("end")) or _day(span.get("start"))
-            if not matches(item, wanted) or not item.get("Event") or not item["_page_id"] or last is None or last < since:
-                continue
-            found.append({"page_id": item["_page_id"], "title": item["Event"], "start": span["start"], "end": span.get("end"),
-                          "url": item["_url"]})
-        return found
+        items = self.items(database_id, since)
+        return None if items is None else calendar_entries(items, filters, since)
+
+
+def _last_day(item: dict) -> date | None:
+    span = item.get("Date") if isinstance(item.get("Date"), dict) else {}
+    return _day(span.get("end")) or _day(span.get("start"))
+
+
+def upcoming_events(items: list[dict], filters: str, today: date) -> list[Event]:
+    """The member's to-dos: items matching their filter that are not over yet."""
+    wanted = parse_filters(filters)
+    events = []
+    for item in items:
+        last = _last_day(item)
+        if not matches(item, wanted) or last is None or last < today:
+            continue
+        event = to_event(item)
+        if event is not None:
+            events.append(event)
+    return sorted(events, key=lambda e: (e.due_date, e.due_time or datetime.min.time()))
+
+
+def calendar_entries(items: list[dict], filters: str, since: date) -> list[dict]:
+    """For the member's 「Notion（唯讀）」 calendar: the same filter without its exclusions (「!」), so
+    what the to-dos leave out on purpose (their leave) is shown too. {"page_id", "title", "start", "end",
+    "url"}, start/end as Notion gives them (a date, or a date and time with its offset)."""
+    wanted = [(key, value) for key, value in parse_filters(filters) if not value.startswith("!")]
+    found = []
+    for item in items:
+        last = _last_day(item)
+        if not matches(item, wanted) or not item.get("Event") or not item["_page_id"] or last is None or last < since:
+            continue
+        span = item["Date"]
+        found.append({"page_id": item["_page_id"], "title": item["Event"], "start": span["start"], "end": span.get("end"),
+                      "url": item["_url"]})
+    return found

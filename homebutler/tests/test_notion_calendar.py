@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from homebutler.domain import households
 from homebutler.domain.notion_calendar import KEY, NAME, NotionCalendar, body, event_id
+from homebutler.jobs import todos as todo_jobs
 from homebutler.integrations.google_calendar import GoogleError
 from homebutler.integrations.notion import Notion
 from homebutler.store.models import Member
@@ -67,12 +68,19 @@ class FakeAccounts:
 
 
 class FakeNotion:
+    """Gives Notion pages for the entries the tests describe (all of them match the member's filter)."""
     def __init__(self):
-        self.items, self.asked = [], []
+        self.entries, self.asked = [], []
 
-    def calendar_items(self, database, filters, since):
-        self.asked.append((database, filters, since))
-        return None if self.items is None else list(self.items)
+    def items_for(self, entry):
+        return {"Event": entry["title"], "Date": {"start": entry["start"], "end": entry["end"]}, "_page_id": entry["page_id"],
+                "_url": entry["url"], "person": "CZ", "Status": "Incoming"}
+
+    def items(self, database, since):
+        self.asked.append((database, since))
+        if self.entries is None or database != "db1":
+            return None
+        return [self.items_for(e) for e in self.entries]
 
 
 class CopyTests(StoreTest):
@@ -87,7 +95,16 @@ class CopyTests(StoreTest):
             self.me = me.id
         self.cal, self.notion = FakeCal(), FakeNotion()
         self.accounts = FakeAccounts(self.cal, self.me)
-        self.copy = NotionCalendar(self.store, self.accounts, self.notion, ZONE, "Asia/Taipei", clock=lambda: NOW)
+        self.calendar = NotionCalendar(self.accounts, ZONE, "Asia/Taipei", clock=lambda: NOW)
+
+    def sync_once(self):
+        """One run of the Notion job: returns what the copy did."""
+        done = {}
+        update = self.calendar.update
+        self.calendar.update = lambda member_id, entries: done.update(update(member_id, entries)) or {}
+        todo_jobs.notion_sync(self.store, self.notion, ZONE, NOW.astimezone(ZONE), calendar=self.calendar)
+        self.calendar.update = update
+        return done
 
     def test_spans_are_kept_and_the_page_is_linked(self):
         leave = body(item("休假", "2026-12-24", "2026-12-26"), "Asia/Taipei")
@@ -100,36 +117,36 @@ class CopyTests(StoreTest):
         self.assertEqual(event_id(PAGE), "1a2b3c4d000040008000" + "00000000000a")
 
     def test_the_copy_follows_notion(self):
-        self.notion.items = [item("休假", "2026-12-24", "2026-12-26")]
-        self.assertEqual(self.copy.run(), {"added": 1})
+        self.notion.entries = [item("休假", "2026-12-24", "2026-12-26")]
+        self.assertEqual(self.sync_once(), {"added": 1})
         self.assertEqual(self.cal.made, [NAME])
-        self.assertEqual(self.notion.asked[0], ("db1", "Status:Incoming,person:CZ,名稱分析:!休假事件", date(2026, 11, 2)))
-        self.assertEqual(self.copy.run(), {})                       # nothing to do
-        self.notion.items = [item("休假（延長）", "2026-12-24", "2026-12-27")]
-        self.assertEqual(self.copy.run(), {"changed": 1})
+        self.assertEqual(self.notion.asked[:2], [("db1", date(2026, 11, 2)), ("db2", date(2026, 11, 2))])   # one read each
+        self.assertEqual(self.sync_once(), {})                       # nothing to do
+        self.notion.entries = [item("休假（延長）", "2026-12-24", "2026-12-27")]
+        self.assertEqual(self.sync_once(), {"changed": 1})
         self.assertEqual(self.cal.items[event_id(PAGE)]["summary"], "休假（延長）")
         self.cal.items[event_id(PAGE)]["summary"] = "在 Google 改的"     # changed in Google: put back
-        self.assertEqual(self.copy.run(), {"changed": 1})
-        self.notion.items = []
-        self.assertEqual(self.copy.run(), {"removed": 1})
-        self.notion.items = [item("休假", "2026-12-24")]              # back again after being removed
-        self.assertEqual(self.copy.run(), {"added": 1})
+        self.assertEqual(self.sync_once(), {"changed": 1})
+        self.notion.entries = []
+        self.assertEqual(self.sync_once(), {"removed": 1})
+        self.notion.entries = [item("休假", "2026-12-24")]              # back again after being removed
+        self.assertEqual(self.sync_once(), {"added": 1})
         self.assertEqual(self.cal.items[event_id(PAGE)]["status"], "confirmed")
 
     def test_switching_between_all_day_and_timed(self):
-        self.notion.items = [item("拜訪", "2026-12-09")]
-        self.copy.run()
-        self.notion.items = [item("拜訪", "2026-12-09T10:00:00.000+08:00", "2026-12-09T11:00:00.000+08:00")]
-        self.copy.run()
+        self.notion.entries = [item("拜訪", "2026-12-09")]
+        self.sync_once()
+        self.notion.entries = [item("拜訪", "2026-12-09T10:00:00.000+08:00", "2026-12-09T11:00:00.000+08:00")]
+        self.sync_once()
         start = self.cal.items[event_id(PAGE)]["start"]
         self.assertNotIn("date", start)
         self.assertEqual(start["dateTime"], "2026-12-09T10:00:00+08:00")
 
     def test_notion_not_answering_leaves_the_copy_alone(self):
-        self.notion.items = [item("會議", "2026-12-09")]
-        self.copy.run()
-        self.notion.items = None
-        self.assertEqual(self.copy.run(), {})
+        self.notion.entries = [item("會議", "2026-12-09")]
+        self.sync_once()
+        self.notion.entries = None
+        self.assertEqual(self.sync_once(), {})
         self.assertEqual(len(self.cal.items), 1)
 
     def test_a_calendar_deleted_in_google_is_made_again(self):
@@ -137,8 +154,8 @@ class CopyTests(StoreTest):
             def events(self, *a):
                 raise GoogleError("not found", 404)
         self.accounts.cal = Gone()
-        self.notion.items = [item("會議", "2026-12-09")]
-        self.copy.run()
+        self.notion.entries = [item("會議", "2026-12-09")]
+        self.sync_once()
         self.assertNotIn(KEY, self.accounts.data)
 
 

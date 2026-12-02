@@ -86,7 +86,7 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - 成員在 LINE 跟工具式管家說「連結 Google 日曆」拿到 15 分鐘內有效的登入連結；取消連結會撤銷授權，「待辦」日曆留著，再連結時沿用。
 - 每 60 秒同步一次（`calendar_sync` 工作），沒有即時通知：兩邊的變動最慢約一分鐘到另一邊。規則見 `calendar.py` 開頭；重點：一個 Google 重複系列在 HB 一次只有一筆；完成的事件標題前加 ✅、不會再帶回來；Notion 來的待辦與沒有日期的待辦不同步；只同步指派給本人的待辦。
 - Google 拒絕授權（例如在 Google 那邊撤銷）時，帳號標成失效並用 LINE 通知本人一次（算推播額度），之後不重試。
-- **「Notion（唯讀）」日曆**（`domain/notion_calendar.py`，`notion_calendar` 工作每 5 分鐘）：同時有 Notion 資料庫與 Google 連結的成員，HB 把自己的 Notion 項目單向複製到另一個 Google 日曆，讓任何日曆 App 都只看到自己的（Notion 日曆 App 無法只顯示自己的項目）。範圍是成員的「Notion 篩選」**去掉 `!` 排除條件**（所以休假也在，待辦照舊排除），從 30 天前起；保留 Notion 的時段與跨日；事件 id 就是 Notion 頁面 id（不用資料表），說明欄連回頁面；在 Google 改的下次會被蓋回。日曆 id 存在帳號的 `data`（`notion_calendar_id`），在 Google 刪掉會自動重建。待辦本身沒有時段，只取開始時間（使用者 2026-12-02 同意不加）。
+- **「Notion（唯讀）」日曆**（`domain/notion_calendar.py`，跟 Notion 待辦同一個 `notion` 工作，每 5 分鐘；每人只讀一次 Notion，同一份結果同時更新待辦與這個日曆）：同時有 Notion 資料庫與 Google 連結的成員，HB 把自己的 Notion 項目單向複製到另一個 Google 日曆，讓任何日曆 App 都只看到自己的（Notion 日曆 App 無法只顯示自己的項目）。範圍是成員的「Notion 篩選」**去掉 `!` 排除條件**（所以休假也在，待辦照舊排除），從 30 天前起；保留 Notion 的時段與跨日；事件 id 就是 Notion 頁面 id（不用資料表），說明欄連回頁面；在 Google 改的下次會被蓋回。日曆 id 存在帳號的 `data`（`notion_calendar_id`），在 Google 刪掉會自動重建。待辦本身沒有時段，只取開始時間（使用者 2026-12-02 同意不加）。
 
 ## 推上 `main` 會觸發哪些事
 
