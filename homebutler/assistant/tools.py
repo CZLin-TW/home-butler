@@ -31,6 +31,9 @@ SECONDS = 45
 HISTORY = 20
 HISTORY_SPAN = timedelta(hours=24)
 LOG_ARGUMENTS, LOG_RESULT, LOG_TOTAL = 80, 120, 800       # the record kept with each reply stays short
+# The tools and rules are cached for an hour, not the default five minutes: a family's messages are often more
+# than five minutes apart, and a cache hit is what makes the long fixed part fast to read.
+CACHE = {"type": "ephemeral", "ttl": "1h"}
 DEVICE_KINDS = {"control_ac": ("ac", "空調"), "control_ir": ("ir", "IR 設備"), "control_dehumidifier": (None, "除濕機")}
 TYPES = {"str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": "number"}, "bool": {"type": "boolean"},
          "intlist": {"type": "array", "items": {"type": "integer"}}}
@@ -47,7 +50,7 @@ def tool_definitions(with_dehumidifier: bool) -> list[dict]:
             continue
         found.append({"name": name, "description": description,
                       "input_schema": {"type": "object", "properties": {a: dict(TYPES[ARG_TYPES[a]]) for a in arguments}}})
-    found[-1]["cache_control"] = {"type": "ephemeral"}
+    found[-1]["cache_control"] = CACHE
     return found
 
 
@@ -89,7 +92,7 @@ class ToolButler:
             history = conversation.recent(s, member, HISTORY, since=turn.now - HISTORY_SPAN, with_tool_log=True)
         while history and history[0]["role"] != "user":
             history.pop(0)
-        system = [{"type": "text", "text": TOOL_RULES, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": facts}]
+        system = [{"type": "text", "text": TOOL_RULES, "cache_control": CACHE}, {"type": "text", "text": facts}]
         return system, history
 
     def _device_key(self, turn, name: str, data: dict) -> tuple | None:

@@ -31,6 +31,7 @@ TOOL_RULES = """你是這個家的管家，負責管理家庭的食品庫存、�
 - 有上下文先推斷，真的模糊才反問
 - 回覆只陳述已執行的動作，以及你判斷使用者需要知道的資訊（例如實際溫度、現有排程）；給完資訊就收尾，不要再揣測使用者下一步、不要用問句或主動提議結尾（如「要不要我…？」「需要…嗎？」）。真正語意模糊到無法執行時才反問澄清，那不算揣測
 - 凌晨時段的相對日期提醒：若現在時間在 00:00~05:59 之間，使用者說出「明天/後天」等相對日期時，照日曆正常處理，但回覆中需加一句「目前已是凌晨 HH:MM，若您指的是其他日期請告訴我修正」讓使用者有機會捕捉
+- modify_* 欄位規則：item/name 是找目標的識別碼（必填）；item_new/name_new 是改名用，其他欄位（date/time/quantity/unit/expiry/person/type）直接寫新值，不加 _new 後綴
 - modify_todo 不要用 delete+add 替代
 - modify_schedule 不要用 delete+add 替代（即使跨裝置或跨 action 類型也用單一 modify_schedule）
 - 所有待辦都可用 delete_todo 標記完成。外部行事曆項目無法 modify_todo，系統會自動判斷
@@ -44,7 +45,6 @@ TOOL_RULES = """你是這個家的管家，負責管理家庭的食品庫存、�
 - 有 time 且屬於家事/起身處理類待辦時，即使使用者沒特別說，也預設 light_notify=true；例如收衣服、晾衣服、洗衣機/烘衣機、倒垃圾、拿包裹、餵食、澆花、關瓦斯/爐火、洗碗、掃地拖地。純行程/工作/健康/購物/約會（例如看牙醫、會議、買東西）未明說時 light_notify=false
 - IR 設備無狀態回饋，開/關是 toggle，重複送會反轉。僅使用者明確要求時才送 control_ir
 - control_ac 開啟時，回覆必須告知實際溫度設定（含預設值）
-- 使用者說「自動除濕/自動除溼模式」「全家除濕機自動模式」「目標55%」時用 set_dehumidifier_auto，不要用 control_dehumidifier。目標濕度填 threshold，不是除濕機本體 humidity。使用者說「全家/全部/所有除濕機」時 scope=all
 
 排程規則：
 - 即時指令用原工具，未來指令用 add_schedule
@@ -82,23 +82,20 @@ TOOL_CONTEXT = """家庭成員：{family_info}
 
 關於{current_user}你記得的事：{memory_info}"""
 
-MODIFY_RULE = ("modify_* 欄位規則：item/name 是找目標的識別碼（必填）；item_new/name_new 是改名用，"
-               "其他欄位（date/time/quantity/unit/expiry/person/type）直接寫新值，不加 _new 後綴。")
-
 # (name, description, arguments). Descriptions are the old "action 定義" lines; arguments keep the old
 # names, with the types of prompt.ARG_KEY_TYPES.
 TOOLS = [
     ("add_food", "name, quantity(預設1), unit(預設「個」), expiry(YYYY-MM-DD)", ["name", "quantity", "unit", "expiry"]),
     ("delete_food", "name", ["name"]),
-    ("modify_food", "name（必填，找目標）, 選填 name_new(改名), quantity(更新後數量,自行計算), unit, expiry。" + MODIFY_RULE,
+    ("modify_food", "name（必填，找目標）, 選填 name_new(改名), quantity(更新後數量,自行計算), unit, expiry",
      ["name", "name_new", "quantity", "unit", "expiry"]),
     ("query_food", "無參數", []),
     ("add_todo", "item, date(YYYY-MM-DD), 選填 time(HH:MM), person(留空=自動填), type(「私人」或「公開」，預設私人), "
-                 "light_notify(true/false，燈光/閃燈/呼吸燈提醒用；未指定時通常 false，但有 time 且是家事/起身處理類待辦時預設 true), "
+                 "light_notify(true/false，燈光/閃燈/呼吸燈提醒用；何時預設 true 見「待辦燈光提醒」規則), "
                  "light_area(選填，照明區域名稱，例如「客廳」「主臥」；只有 light_notify=true 時使用)",
      ["item", "date", "time", "person", "type", "light_notify", "light_area"]),
     ("modify_todo", "item, todo_id（沿用目前待辦的 ID 找目標），選填 date_orig(原日期), time_orig(原時間), item_new(改名), "
-                    "date(新日期), time(新時間), person, type, light_notify(true/false), light_area(照明區域名稱)。" + MODIFY_RULE,
+                    "date(新日期), time(新時間), person, type, light_notify(true/false), light_area(照明區域名稱)",
      ["item", "todo_id", "date_orig", "time_orig", "item_new", "date", "time", "person", "type", "light_notify", "light_area"]),
     ("delete_todo", "item, todo_id（沿用目前待辦的 ID），舊資料沒有 ID 時用 item + date_orig(YYYY-MM-DD) + time_orig(HH:MM) 定位；"
                     "date/time 不用來定位", ["item", "todo_id", "date_orig", "time_orig"]),
@@ -128,7 +125,7 @@ TOOLS = [
     ("query_dehumidifier", "device_name", ["device_name"]),
     ("set_dehumidifier_auto", "設定除濕機的外部 sensor 自動除濕模式。device_name(單台時填設備名稱；全家/全部時可省略), scope(single/all), "
                               "auto_mode(on/off), threshold(目標濕度整數，如55), 選填 duration_min（0=立即）, sensor_name。"
-                              "sensor_name 未指定時系統會依除濕機位置自動配對同位置感應器",
+                              "sensor_name 未指定時系統會依除濕機位置自動配對同位置感應器。使用者說「自動除濕/自動除溼模式」「全家除濕機自動模式」「目標55%」時用 set_dehumidifier_auto，不要用 control_dehumidifier。目標濕度填 threshold，不是除濕機本體 humidity。使用者說「全家/全部/所有除濕機」時 scope=all",
      ["device_name", "scope", "auto_mode", "threshold", "duration_min", "sensor_name"]),
     ("query_devices", "無參數", []),
     ("query_weather", "選填 date(YYYY-MM-DD,最多未來7天,預設今天), location(完整地名如「雲林縣莿桐鄉」,預設竹北市)。"

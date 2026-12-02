@@ -71,7 +71,7 @@ class ToolButlerTests(ToolBase):
         self.say("你好")
         system, tools, messages, timeout = self.tool_claude.requests[0]
         self.assertEqual(system[0]["text"], TOOL_RULES)
-        self.assertEqual(system[0]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(system[0]["cache_control"], {"type": "ephemeral", "ttl": "1h"})
         facts = system[1]["text"]
         self.assertIn("爸（稱謂：爸爸）", facts)
         self.assertTrue(facts.endswith("關於爸你記得的事：目前沒有"))      # last, closest to the message
@@ -82,7 +82,7 @@ class ToolButlerTests(ToolBase):
         self.assertNotIn("control_dehumidifier", names)          # the module is not installed here
         self.assertNotIn("unclear", names)
         self.assertNotIn("set_style", names)
-        self.assertEqual(tools[-1]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(tools[-1]["cache_control"], {"type": "ephemeral", "ttl": "1h"})
         self.assertEqual(tools[names.index("add_recurring_todo")]["input_schema"]["properties"]["weekdays"],
                          {"type": "array", "items": {"type": "integer"}})
         self.assertEqual(messages, [{"role": "user", "content": "你好"}])
