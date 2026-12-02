@@ -261,6 +261,7 @@ class OAuthState(Base):
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"))
     provider: Mapped[str] = mapped_column(String(20))
     expires_at: Mapped[datetime] = mapped_column()
+    verifier: Mapped[str | None] = mapped_column(Text)        # PKCE (Notion), sealed with ACCOUNT_KEY
 
 
 class CalendarLink(Base):

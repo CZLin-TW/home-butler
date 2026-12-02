@@ -174,6 +174,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         calendar_sync = app.state.calendar_sync = CalendarSync(store, app.state.accounts, zone, settings.timezone)
         jobs.add("calendar_sync", 60, calendar_sync.run)
         jobs.add("calendar_watch", 3600, app.state.accounts.keep_watching)   # Google's watches last a week; renewed a day early
+        # Notion's MCP server, only to write a member's own leave (domain/notion_link.py); same key and address.
+        from homebutler.domain.notion_link import NotionLink
+        from homebutler.integrations.notion_mcp import NotionMCP
+        app.state.notion_link = NotionLink(store, NotionMCP(settings.public_url, httpx.Client()), settings.account_key,
+                                           getattr(app.state, "line", None))
+        app.state.butler_services.notion_link = app.state.notion_link
+        jobs.add("notion_link", 3600, app.state.notion_link.remind_expiring)
         # A change to someone's to-dos goes to their Google calendar a moment later, not at the next minute.
         store.revisions.listen(lambda kinds, members: calendar_sync.nudge(members) if "todos" in kinds else None)
     _background_jobs(app, jobs, settings, store, link, commands, zone)

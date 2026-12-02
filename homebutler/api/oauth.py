@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
 from homebutler.integrations.google_calendar import CALLBACK_PATH, NOTIFY_PATH
+from homebutler.integrations.notion_mcp import CALLBACK_PATH as NOTION_CALLBACK_PATH
 
 router = APIRouter()
 
@@ -40,6 +41,17 @@ PRIVACY = """家庭管家（HomeButler）是一個家庭自用的系統，只給
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy():
     return HTMLResponse(PAGE.format(message=PRIVACY))
+
+
+@router.get(NOTION_CALLBACK_PATH, response_class=HTMLResponse)
+async def notion_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+    link = getattr(request.app.state, "notion_link", None)
+    if link is None:
+        return HTMLResponse(PAGE.format(message="Notion 連結沒有開啟。"), status_code=404)
+    if error or not code:
+        return HTMLResponse(PAGE.format(message=escape("沒有完成 Notion 授權。需要的話回 LINE 再說一次「連結 Notion」。")), status_code=400)
+    ok, message = await run_in_threadpool(link.finish, state, code)
+    return HTMLResponse(PAGE.format(message=escape(message)), status_code=200 if ok else 400)
 
 
 @router.post(NOTIFY_PATH)

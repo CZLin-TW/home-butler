@@ -21,7 +21,7 @@ from datetime import timedelta
 from homebutler.assistant import actions, context
 from homebutler.assistant.pipeline import TRUTHFUL, WEEKDAY, coerce, nest_schedule
 from homebutler.assistant.prompt import ARG_KEY_TYPES
-from homebutler.assistant.tool_prompt import CALENDAR_TOOLS, DEHUMIDIFIER_TOOLS, TOOL_CONTEXT, TOOL_RULES, TOOLS
+from homebutler.assistant.tool_prompt import CALENDAR_TOOLS, DEHUMIDIFIER_TOOLS, NOTION_TOOLS, TOOL_CONTEXT, TOOL_RULES, TOOLS
 from homebutler.domain import conversation, memory
 
 log = logging.getLogger("homebutler.assistant")
@@ -43,10 +43,11 @@ NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎�
 REFUSED = "抱歉，這個要求我沒辦法處理，可以換個說法再試一次。"     # the model's safety check declined
 
 
-def tool_definitions(with_dehumidifier: bool, with_calendar: bool = False) -> list[dict]:
+def tool_definitions(with_dehumidifier: bool, with_calendar: bool = False, with_notion: bool = False) -> list[dict]:
     found = []
     for name, description, arguments in TOOLS:
-        if (name in DEHUMIDIFIER_TOOLS and not with_dehumidifier) or (name in CALENDAR_TOOLS and not with_calendar):
+        if ((name in DEHUMIDIFIER_TOOLS and not with_dehumidifier) or (name in CALENDAR_TOOLS and not with_calendar)
+                or (name in NOTION_TOOLS and not with_notion)):
             continue
         found.append({"name": name, "description": description,
                       "input_schema": {"type": "object", "properties": {a: dict(TYPES[ARG_TYPES[a]]) for a in arguments}}})
@@ -95,6 +96,11 @@ class ToolButler:
         system = [{"type": "text", "text": TOOL_RULES, "cache_control": CACHE}, {"type": "text", "text": facts}]
         return system, history
 
+    def _has_notion(self, turn) -> bool:
+        """Only members whose to-dos come from a Notion database get the Notion tools."""
+        with self.services.store.transaction() as s:
+            return bool(turn.member(s).notion_database_id)
+
     def _device_key(self, turn, name: str, data: dict) -> tuple | None:
         if name not in DEVICE_KINDS:
             return None
@@ -127,6 +133,17 @@ class ToolButler:
             if name == "unlink_google_calendar":
                 return accounts.unlink(turn.member_id)
             return f"🔗 請在 15 分鐘內打開這個連結登入 Google 並同意：\n{accounts.start(turn.member_id)}"
+        if name in NOTION_TOOLS:
+            link = self.services.notion_link
+            if link is None:
+                return "❌ Notion 連結沒有開啟"
+            if name == "unlink_notion":
+                return link.unlink(turn.member_id)
+            try:
+                return f"🔗 請在 15 分鐘內打開這個連結，用公司的 Notion 帳號登入並同意：\n{link.start(turn.member_id)}"
+            except Exception:
+                log.exception("Notion sign-in link could not be made")
+                return "❌ 現在連不上 Notion，請稍後再試"
         handler = actions.handler(self.services, name)
         if handler is None or name.startswith("_") or name == "unclear":
             return f"❌ 沒有「{name}」這個工具"
@@ -146,7 +163,8 @@ class ToolButler:
         """Never raises; the reply is always something to show."""
         started = self.clock()
         system, history = self.system(turn)
-        tools = tool_definitions("control_dehumidifier" in self.services.extra_actions, self.services.accounts is not None)
+        tools = tool_definitions("control_dehumidifier" in self.services.extra_actions, self.services.accounts is not None,
+                                 self.services.notion_link is not None and self._has_notion(turn))
         messages = history + [{"role": "user", "content": text}]
         sent, results, must_show, notes = set(), [], [], []
         reply, finished, requests = "", False, 0

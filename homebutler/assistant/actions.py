@@ -34,6 +34,7 @@ class Services:
     extra_actions: dict = field(default_factory=dict)
     clock: callable = utcnow
     accounts: object = None        # domain/accounts.py when Google Calendar sync is on
+    notion_link: object = None     # domain/notion_link.py (writing the member's own leave), same condition
 
 
 @dataclass

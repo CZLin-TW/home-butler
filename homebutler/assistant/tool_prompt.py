@@ -153,7 +153,11 @@ TOOLS = [
     ("forget", "content：要忘記的事（用描述找，找到多筆時會列出來請使用者選）", ["content"]),
     ("link_google_calendar", "使用者要連結（或重新連結）Google 日曆時用，無參數。回傳一個 15 分鐘內有效的登入連結，回覆時原樣附上，不要改寫連結", []),
     ("unlink_google_calendar", "使用者要取消 Google 日曆的連結時用，無參數", []),
+    ("link_notion", "使用者要連結（或重新連結）公司的 Notion 時用（之後才能幫他寫休假），無參數。回傳一個 15 分鐘內有效的登入連結，"
+                    "回覆時原樣附上，不要改寫連結", []),
+    ("unlink_notion", "使用者要取消 Notion 的連結時用，無參數", []),
 ]
 
 DEHUMIDIFIER_TOOLS = {"control_dehumidifier", "query_dehumidifier", "set_dehumidifier_auto"}
 CALENDAR_TOOLS = {"link_google_calendar", "unlink_google_calendar"}
+NOTION_TOOLS = {"link_notion", "unlink_notion"}
