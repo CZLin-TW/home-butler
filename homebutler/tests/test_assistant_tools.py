@@ -170,6 +170,23 @@ class ToolButlerTests(ToolBase):
         self.assertEqual(self.say("好"), "✅ 已寫進公司行事曆：休假 10/28（三） 整天")
         self.assertEqual(link.calls[0][0], "notion-create-pages")
 
+    def test_a_reminder_is_part_of_the_conversation_so_done_means_that_to_do(self):
+        from datetime import datetime
+        from homebutler.domain.todos import service
+        from homebutler.jobs import todos as todo_jobs
+        with self.store.transaction() as s:
+            todo_id = service.add(s, s.get(Member, self.dad), title="剪頭髮", due_date="2026-10-21", due_time="11:00", end_time="12:00").todo.id
+        pushed = []
+        messenger = type("Line", (), {"push": lambda _, to, text: pushed.append((to, text))})()
+        todo_jobs.recurring_and_reminders(self.store, messenger, ZONE_FOR_TESTS, datetime(2026, 10, 21, 10, 50, tzinfo=ZONE_FOR_TESTS))
+        self.assertEqual(pushed, [("U1", "⏰ 提醒：剪頭髮（11:00–12:00）")])
+        self.tool_claude.steps = [step(say("好"))]
+        self.say("完成了")
+        history = self.tool_claude.requests[-1][2]
+        self.assertEqual(history[0], {"role": "user", "content": "（接續之前的對話）"})
+        self.assertEqual(history[1], {"role": "assistant", "content": "⏰ 提醒：剪頭髮（11:00–12:00）\n\n【執行紀錄】提醒的待辦 todo_id=" + str(todo_id)})
+        self.assertEqual(history[2], {"role": "user", "content": "完成了"})
+
     def test_failures_are_shown_in_the_handlers_words(self):
         self.tool_claude.steps = [step(use("delete_food", name="蛋")), step(say("已劃掉"))]
         self.assertEqual(self.say("蛋吃完了"), "已劃掉\n❌ 找不到 蛋")

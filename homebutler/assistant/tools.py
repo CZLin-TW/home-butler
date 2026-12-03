@@ -42,7 +42,7 @@ ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str", "end_date": "s
              "action": "str", "start_time": "str"}
 FAILED = "抱歉，系統暫時出了點問題，請稍後再試。"
 NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎？"
-VERBATIM = {"request_leave", "confirm_leave"}      # their result is the reply, word for word
+VERBATIM = {"request_leave", "confirm_leave", "my_leave"}   # their result is the reply, word for word
 REFUSED = "抱歉，這個要求我沒辦法處理，可以換個說法再試一次。"     # the model's safety check declined
 
 
@@ -95,8 +95,10 @@ class ToolButler:
                 lighting_info=context.lighting_info(s, member), schedule_info=context.schedule_info(s, self.services.zone),
                 today=self._today(turn), now_time=turn.local.strftime("%H:%M"), app_version=self.version())
             history = conversation.recent(s, member, HISTORY, since=turn.now - HISTORY_SPAN, with_tool_log=True)
-        while history and history[0]["role"] != "user":
-            history.pop(0)
+        if history and history[0]["role"] != "user":
+            # The conversation must start with the member; what the butler sent first (a reminder, the evening
+            # summary) is kept, not dropped, since the member's next words are often about it.
+            history.insert(0, {"role": "user", "content": "（接續之前的對話）"})
         system = [{"type": "text", "text": TOOL_RULES, "cache_control": CACHE}, {"type": "text", "text": facts}]
         return system, history
 

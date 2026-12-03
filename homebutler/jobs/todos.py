@@ -10,9 +10,10 @@ import logging
 import time
 from datetime import datetime, tzinfo
 
-from homebutler.domain import members
+from homebutler.domain import conversation, members
 from homebutler.domain.todos import notion, reminders, templates
 from homebutler.store.db import Store
+from homebutler.store.models import Member
 
 log = logging.getLogger("homebutler.jobs.todos")
 
@@ -31,6 +32,10 @@ def recurring_and_reminders(store: Store, messenger, zone: tzinfo, now=None) -> 
             continue
         with store.transaction() as session:
             reminders.record(session, reminder)
+            # Part of the conversation, so a reply like 「完成了」 is understood as being about this to-do.
+            member = session.get(Member, reminder.member_id)
+            if member is not None:
+                conversation.save(session, member, "assistant", reminder.text, now, tool_log=f"提醒的待辦 todo_id={reminder.todo_id}")
         sent += 1
     return {"made": made, "sent": sent}
 
