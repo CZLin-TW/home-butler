@@ -103,8 +103,8 @@ class ToolButlerTests(ToolBase):
         self.assertEqual(self.say("買了牛奶"), "牛奶已登記")
         self.say("謝謝")
         history = self.tool_claude.requests[2][2]
-        self.assertEqual(history[0], {"role": "user", "content": "買了牛奶"})
-        self.assertTrue(history[1]["content"].startswith('牛奶已登記\n\n【執行紀錄】add_food {"name": "牛奶", "quantity": 1} → ✅'))
+        self.assertEqual(history[0], {"role": "user", "content": "［10/21 09:00］買了牛奶"})      # when it was said
+        self.assertTrue(history[1]["content"].startswith('［10/21 09:00］牛奶已登記\n\n【執行紀錄】add_food {"name": "牛奶", "quantity": 1} → ✅'))
         self.assertIn("【執行紀錄】", TOOL_RULES)
         with self.store.transaction() as s:                       # the old butler reads the same rows without it
             from homebutler.domain import conversation
@@ -184,7 +184,8 @@ class ToolButlerTests(ToolBase):
         self.say("完成了")
         history = self.tool_claude.requests[-1][2]
         self.assertEqual(history[0], {"role": "user", "content": "（接續之前的對話）"})
-        self.assertEqual(history[1], {"role": "assistant", "content": "⏰ 提醒：剪頭髮（11:00–12:00）\n\n【執行紀錄】提醒的待辦 todo_id=" + str(todo_id)})
+        self.assertEqual(history[1], {"role": "assistant",
+                                      "content": "［10/21 10:50］⏰ 提醒：剪頭髮（11:00–12:00）\n\n【執行紀錄】提醒的待辦 todo_id=" + str(todo_id)})
         self.assertEqual(history[2], {"role": "user", "content": "完成了"})
 
     def test_failures_are_shown_in_the_handlers_words(self):

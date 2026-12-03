@@ -94,7 +94,8 @@ class ToolButler:
                 todo_info=context.todo_info(s, member), device_info=context.device_info(s, state, extra() if extra else []),
                 lighting_info=context.lighting_info(s, member), schedule_info=context.schedule_info(s, self.services.zone),
                 today=self._today(turn), now_time=turn.local.strftime("%H:%M"), app_version=self.version())
-            history = conversation.recent(s, member, HISTORY, since=turn.now - HISTORY_SPAN, with_tool_log=True)
+            history = conversation.recent(s, member, HISTORY, since=turn.now - HISTORY_SPAN, with_tool_log=True,
+                                          zone=self.services.zone)
         if history and history[0]["role"] != "user":
             # The conversation must start with the member; what the butler sent first (a reminder, the evening
             # summary) is kept, not dropped, since the member's next words are often about it.
