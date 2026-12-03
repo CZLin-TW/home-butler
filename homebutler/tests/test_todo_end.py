@@ -111,3 +111,21 @@ class RecurringEndTests(TodoTestBase):
             self.assertEqual((rule.due_time, rule.end_time), (time(14), time(15, 30)))
             templates.modify(s, dad, D("2026-12-07"), {"no_end": True}, title="週會")
             self.assertIsNone(templates.active(s, dad)[0].end_time)
+
+
+class ReopenTests(TodoTestBase):
+    def test_a_to_do_done_by_mistake_comes_back_with_its_settings(self):
+        from datetime import timedelta
+        from homebutler.tests.test_todos import TPE
+        now = datetime(2026, 12, 3, 13, 0, tzinfo=TPE)
+        with self.store.transaction() as s:
+            dad = self.m(s, "爸")
+            todo = service.add(s, dad, title="收衣服", due_date="2026-12-03", due_time="20:00", light_reminder=True).todo
+            service.complete(s, dad, now.replace(hour=0), todo_id=todo.id)
+            self.assertEqual((todo.status, todo.archived_at is not None), ("done", True))
+            self.assertTrue(service.reopen(s, dad, now, title="收衣服").ok)
+            self.assertEqual((todo.status, todo.archived_at, todo.light_reminder), ("open", None, True))
+            self.assertTrue(service.reopen(s, dad, now, title="收衣服").message.startswith("❌ 最近 7 天沒有"))
+            service.complete(s, dad, now.replace(hour=0), todo_id=todo.id)
+            later = now + timedelta(days=8)
+            self.assertFalse(service.reopen(s, dad, later, title="收衣服").ok)          # too long ago

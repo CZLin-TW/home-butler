@@ -224,6 +224,9 @@ class Todo(Base):
     light_reminder: Mapped[bool] = mapped_column(Boolean, default=False)
     # The member said this one needs no leave (domain/todos/leave.py stops pointing it out).
     leave_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The Google Calendar event it had when it was done (marked ✅ there), so reopening it puts that same event
+    # back instead of making a second one (domain/todos/calendar.py).
+    done_event_id: Mapped[str | None] = mapped_column(Text)
     template_id: Mapped[int | None] = mapped_column(ForeignKey("todo_templates.id"))
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("members.id"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

@@ -65,7 +65,7 @@ main.py              進入點（Render 執行 uvicorn main:app）
 兩套並存（2026-12，設計在 [管家升級計畫](docs/assistant-upgrade-plan.md)）：
 
 - **舊的**（`pipeline.py`）：一次呼叫回 JSON 動作清單，執行後由第二次呼叫整理查詢結果。沒列在 `ASSISTANT_TOOLS_FOR` 的成員用它。
-- **工具式**（`tools.py`）：Claude 把舊動作當工具呼叫、看到結果才寫回覆；對話帶最近 24 小時內最多 20 則；每人有「記住的事」（`member_memories`，`domain/memory.py`，上限 30 筆）。
+- **工具式**（`tools.py`）：Claude 把舊動作當工具呼叫、看到結果才寫回覆；對話只帶「目前這一段」（`conversation.current`：往回到第一個超過 2 小時的空檔、最多 30 則），加上 24 小時內管家最後一則自己發的訊息（提醒、每晚推播、廣播；常常隔一陣子才回），已處理完的提醒（待辦已完成或不在）不帶——2026-12-03 使用者同意，取代原本的「24 小時內最多 20 則」，只是挑選、存的東西不變；每人有「記住的事」（`member_memories`，`domain/memory.py`，上限 30 筆）。
   由環境變數 `ASSISTANT_TOOLS_FOR` 依成員名稱開啟（逗號分隔，`*` 是全部）；`ASSISTANT_EFFORT` 選填（low／medium／high，只用在工具式）。
   模型各自設定：舊的用 `ASSISTANT_MODEL`（預設 Sonnet 5），工具式用 `ASSISTANT_TOOLS_MODEL`（預設 Sonnet 5.5）。舊的那套不能直接換成 Sonnet 5.5：它的備用路徑會關掉思考，Sonnet 5.5 不接受。安全檢查拒答（`refusal`）時回一句說明。
   提示詞在 `tool_prompt.py`，使用者 2026-12-02 同意的版本（`docs/assistant-prompt-draft.md`，含上線後的修改），改之前先問。
@@ -90,6 +90,11 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - Google「待辦」日曆：開始、結束雙向對應；沒有結束的待辦在 Google 是 30 分鐘，剛好 30 分鐘的事件（已連結、HB 這邊沒有結束時）也當成沒有結束，所以不會來回變動。
 - Notion 待辦帶入 Notion 的結束；放不進規則的結束（例如比開始早）略過，待辦照樣進來。
 - 重複待辦（HB 自己的規則）可以有每次的結束時間 `todo_templates.end_time`（遷移 `0017`；比開始早代表隔天，例如 22:00–06:00；不做跨好幾天的全天重複）。產生的每一筆帶著時段，摘要寫「每週一 09:00–10:00」；只改開始時結束跟著移。注意規則本身的 `end_date` 是「整個週期停止的日期」，不是每次的結束。
+
+## 復原完成（2026-12-03）
+
+`reopen_todo`（`service.reopen`）：最近 7 天內標成完成的待辦改回未完成，燈光提醒、指派等設定都在；同名多筆時列出來請使用者選。
+有 Google「待辦」日曆行程的：完成時記住那個行程（`todos.done_event_id`，遷移 `0020`），復原後同步把同一個行程的 ✅ 拿掉、重新連結，不會多一筆；那個行程已被刪掉時改成當新的送出去。重複待辦復原時，已經出現的下一次照留。
 
 ## Google 日曆同步
 

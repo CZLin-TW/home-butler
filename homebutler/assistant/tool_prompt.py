@@ -107,6 +107,9 @@ TOOLS = [
     ("delete_todo", "item, todo_id（沿用目前待辦的 ID），舊資料沒有 ID 時用 item + date_orig(YYYY-MM-DD) + time_orig(HH:MM) 定位；"
                     "date/time 不用來定位", ["item", "todo_id", "date_orig", "time_orig"]),
     ("query_todo", "無參數", []),
+    ("reopen_todo", "使用者說某個已經標成完成的待辦其實還沒做、或剛剛標錯時用，把它改回未完成（原本的設定與日曆行程都會回來）。"
+                    "item, 選填 todo_id（執行紀錄或提醒裡的 ID）, date_orig(YYYY-MM-DD，同名多筆時指定)。只找最近 7 天內完成的",
+     ["item", "todo_id", "date_orig"]),
     ("no_leave_needed", "使用者說某個行程不用請假時用（例如回覆每晚的休假提醒「看牙醫不用請假」）。item, todo_id（沿用目前待辦的 ID）。"
                         "之後每晚的休假提醒不再列這筆", ["item", "todo_id"]),
     ("add_recurring_todo",

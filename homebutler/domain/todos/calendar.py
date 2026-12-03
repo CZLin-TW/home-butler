@@ -187,6 +187,7 @@ class CalendarSync:
                 raise
             except GoogleError as error:
                 log.warning("a calendar item was skipped this time (%s)", error)
+        self._reopened(cal, calendar_id, member_id, counts)
         self._bring_in(calendar_id, member_id, events, were_linked, counts)
         self._send_out(cal, calendar_id, member_id, counts)
         return counts
@@ -223,13 +224,14 @@ class CalendarSync:
             if not theirs[0].startswith(DONE):
                 cal.patch(calendar_id, event_id, {"summary": f"{DONE} {theirs[0]}"})
             counts["done"] += 1
-            self._unlink(link_id)
+            self._unlink(link_id, keep_event=True)
             return
         if theirs[0].startswith(DONE):                     # completed in Google
             with self.store.transaction() as s:
                 link = s.get(CalendarLink, link_id)
                 link.todo.status, link.todo.completed_at = "done", self.clock()
                 link.todo.archived_at = link.todo.completed_at
+                link.todo.done_event_id = link.event_id
                 s.delete(link)
             counts["done"] += 1
             return
@@ -254,11 +256,37 @@ class CalendarSync:
                     todo.light_reminder = False
             link.synced_title, link.synced_date, link.synced_time, link.synced_end_date, link.synced_end_time = final
 
-    def _unlink(self, link_id: int) -> None:
+    def _unlink(self, link_id: int, keep_event: bool = False) -> None:
+        """keep_event: the to-do is done; it remembers its (now ✅) event in case it is reopened."""
         with self.store.transaction() as s:
             link = s.get(CalendarLink, link_id)
             if link is not None:
+                if keep_event and link.todo is not None:
+                    link.todo.done_event_id = link.event_id
                 s.delete(link)
+
+    def _reopened(self, cal, calendar_id, member_id, counts) -> None:
+        """A to-do reopened in HB gets its old event back (✅ removed, as the to-do is now) instead of a second
+        one; if that event is gone, it goes out as a new one like any to-do made in HB."""
+        with self.store.transaction() as s:
+            linked = select(CalendarLink.todo_id).where(CalendarLink.member_id == member_id)
+            waiting = [(t.id, t.done_event_id, _todo_values(t)) for t in s.scalars(
+                select(Todo).where(Todo.assignee_id == member_id, Todo.status == "open", Todo.archived_at.is_(None),
+                                   Todo.done_event_id.is_not(None), Todo.id.not_in(linked)))]
+        for todo_id, event_id, values in waiting:
+            event = cal.event(calendar_id, event_id) if values[1] is not None else None
+            with self.store.transaction() as s:
+                todo = s.get(Todo, todo_id)
+                todo.done_event_id = None
+                if event is None:
+                    todo.source = "local"                      # sent out again as a new event
+                    continue
+            cal.patch(calendar_id, event_id, event_body(*values, self.zone, self.zone_name))
+            with self.store.transaction() as s:
+                s.add(CalendarLink(member_id=member_id, todo_id=todo_id, event_id=event_id, series_id=event.get("recurringEventId"),
+                                   synced_title=values[0], synced_date=values[1], synced_time=values[2],
+                                   synced_end_date=values[3], synced_end_time=values[4]))
+            counts["to_google"] += 1
 
     # ── new on one side ─────────────────────────────────────────────────────
 

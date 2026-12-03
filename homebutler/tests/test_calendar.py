@@ -227,6 +227,39 @@ class SyncTests(Base):
         with self.store.transaction() as s:
             self.assertEqual(s.query(Todo).count(), 1)
 
+    def test_reopening_brings_the_same_event_back_without_the_mark(self):
+        mine = self.todo("倒垃圾")
+        self.sync.run()
+        with self.store.transaction() as s:
+            t = s.get(Todo, mine)
+            t.status, t.completed_at, t.archived_at = "done", NOW, NOW
+        self.sync.run()
+        self.assertEqual(self.cal.items["hb1"]["summary"], f"{DONE} 倒垃圾")
+        with self.store.transaction() as s:
+            t = s.get(Todo, mine)
+            self.assertEqual(t.done_event_id, "hb1")
+            t.status, t.completed_at, t.archived_at = "open", None, None          # reopened in HB
+        self.sync.run()
+        self.assertEqual(self.cal.items["hb1"]["summary"], "倒垃圾")
+        self.assertEqual(self.links(), {"hb1": mine})
+        self.assertEqual(len(self.cal.items), 1)                                    # no second event
+        self.sync.run()
+        self.assertEqual(len(self.cal.items), 1)
+
+    def test_a_reopened_google_to_do_whose_event_is_gone_goes_out_again(self):
+        self.cal.add("g1", "繳費", TODAY)
+        self.sync.run()
+        todo_id = self.links()["g1"]
+        self.cal.patch("cal1", "g1", {"summary": f"{DONE} 繳費"})
+        self.sync.run()
+        self.cal.delete("cal1", "g1")
+        with self.store.transaction() as s:
+            t = s.get(Todo, todo_id)
+            t.status, t.completed_at, t.archived_at = "open", None, None
+        self.sync.run()
+        self.assertEqual(list(self.links().values()), [todo_id])
+        self.assertEqual([e["summary"] for e in self.cal.items.values()], ["繳費"])
+
     def test_done_in_google_completes_the_to_do(self):
         self.cal.add("g1", "繳費", TODAY)
         self.sync.run()

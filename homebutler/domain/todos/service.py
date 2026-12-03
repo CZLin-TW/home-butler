@@ -16,7 +16,7 @@ change that is then rolled back.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -326,3 +326,35 @@ def leave_not_needed(session: Session, actor: Member | None, **selector) -> Outc
         return Outcome(False, problem or f"❌ 找不到「{selector.get('title') or ''}」")
     todo.leave_ok = True
     return Outcome(True, f"✅ 「{todo.title}」不用請假，之後不再提醒", todo)
+
+
+REOPEN_DAYS = 7
+
+
+def reopen(session: Session, actor: Member | None, now: datetime, *, todo_id=None, title=None, date_orig=None) -> Outcome:
+    """A to-do marked done by mistake goes back on the list with everything it had (light reminder, who,
+    its calendar event). Only ones done in the last week; several matches are listed, never guessed. A
+    recurring one whose next to-do already appeared keeps both."""
+    query = select(Todo).where(Todo.status == "done", Todo.completed_at >= now - timedelta(days=REOPEN_DAYS), visible_to(actor))
+    if todo_id not in (None, ""):
+        try:
+            query = query.where(Todo.id == int(todo_id))
+        except (TypeError, ValueError):
+            return Outcome(False, "❌ 找不到這筆待辦")
+    else:
+        query = query.where(Todo.title == str(title or "").strip())
+        if date_orig:
+            try:
+                query = query.where(Todo.due_date == parse_date(date_orig))
+            except ValueError as error:
+                return Outcome(False, f"❌ {error}")
+    found = list(session.scalars(query.order_by(Todo.completed_at.desc())))
+    if not found:
+        return Outcome(False, f"❌ 最近 {REOPEN_DAYS} 天沒有標成完成的「{title or '這筆待辦'}」")
+    if len(found) > 1:
+        lines = [f"• {t.title}（{when(t) or '未設定日期'}）" for t in found[:8]]
+        return Outcome(False, "找到多筆最近完成的，請指定日期：\n" + "\n".join(lines))
+    todo = found[0]
+    todo.status, todo.completed_at, todo.archived_at = "open", None, None
+    session.flush()
+    return Outcome(True, f"✅ 已把「{todo.title}」改回未完成（{when(todo) or '未設定日期'}）", todo)
