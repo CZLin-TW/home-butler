@@ -131,3 +131,38 @@ class DeskTests(unittest.TestCase):
         self.desk.after_read(1, [{**leave_item("new-page", "2026-12-04"), "名稱分析": ""}])
         self.assertEqual(len(told), 1)                                      # once
 
+    def test_changing_a_leave_keeps_the_same_page(self):
+        self.read[1] = ([leave_item("p1", "2026-12-09")], FILTER)
+        preview = self.desk.propose(1, 10, "change", "2026-12-09", "14:00", "18:00", new_day="2026-12-10")
+        self.assertEqual(preview, "📝 要把公司行事曆上的休假 12/9（三） 整天 改成 12/10（四） 14:00–18:00 嗎？回「好」我就改。")
+        self.link.readback = {"date:Date:start": "2026-12-10T06:00:00.000Z", "date:Date:end": "2026-12-10T10:00:00.000Z"}
+        self.link.tool = self._record_update(self.link.tool)
+        self.assertEqual(self.desk.confirm(1, 11), "✅ 已改成：休假 12/10（四） 14:00–18:00")
+        name, arguments = self.updates[0]
+        self.assertEqual((arguments["page_id"], arguments["command"]), ("p1", "update_properties"))
+        self.assertEqual(arguments["properties"], {"date:Date:start": "2026-12-10T14:00:00+08:00",
+                                                   "date:Date:end": "2026-12-10T18:00:00+08:00", "date:Date:is_datetime": 1})
+        self.assertIn("12/10（四） 14:00–18:00", self.desk.listing(1, NOW.astimezone(ZONE).date()))   # before Notion is read again
+        self.desk.after_read(1, [leave_item("p1", "2026-12-09")])                  # an older read: still the new time
+        self.assertIn("12/10（四） 14:00–18:00", self.desk.listing(1, NOW.astimezone(ZONE).date()))
+
+    def test_changing_to_a_whole_day_clears_the_end_and_a_busy_day_is_refused(self):
+        self.read[1] = ([leave_item("p1", "2026-12-09T09:00:00.000+08:00", "2026-12-09T12:00:00.000+08:00")], FILTER)
+        self.desk.propose(1, 10, "change", "2026-12-09")
+        self.link.tool = self._record_update(self.link.tool)
+        self.desk.confirm(1, 11)
+        self.assertEqual(self.updates[0][1]["properties"], {"date:Date:start": "2026-12-09", "date:Date:end": None,
+                                                            "date:Date:is_datetime": 0})
+        self.read[1] = ([leave_item("p2", "2026-12-11"), leave_item("p3", "2026-12-11T14:00:00.000+08:00", "2026-12-11T18:00:00.000+08:00")], FILTER)
+        self.assertTrue(self.desk.propose(1, 12, "change", "2026-12-11", new_day="2026-12-12").startswith("❌ 12/11（五） 有 2 筆休假"))
+
+    def _record_update(self, tool):
+        self.updates = []
+
+        def recorded(member_id, name, arguments):
+            if name == "notion-update-page":
+                self.updates.append((name, arguments))
+                return {"page_id": arguments["page_id"]}
+            return tool(member_id, name, arguments)
+        return recorded
+

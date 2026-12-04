@@ -163,9 +163,11 @@ TOOLS = [
                     "回覆時原樣附上，不要改寫連結", []),
     ("unlink_notion", "使用者要取消 Notion 的連結時用，無參數", []),
     ("my_leave", "列出使用者接下來在公司行事曆上的休假，無參數", []),
-    ("request_leave", "使用者要請假或取消休假時用。只產生預覽，不會寫入；把回傳的預覽原樣告訴使用者，等他同意。"
-                      "action(add=請假/cancel=取消休假), date(YYYY-MM-DD), 選填 start_time、end_time(HH:MM，請半天才填，同一天), "
-                      "end_date(YYYY-MM-DD，連續好幾天整天請假時填最後一天)", ["action", "date", "start_time", "end_time", "end_date"]),
+    ("request_leave", "使用者要請假、取消休假或改休假時間時用。只產生預覽，不會寫入；把回傳的預覽原樣告訴使用者，等他同意。"
+                      "action(add=請假/cancel=取消休假/change=改時間), date(YYYY-MM-DD；change 時是休假原本那天), "
+                      "選填 new_date(change 時新的那天，同一天只改時間可不填), start_time、end_time(HH:MM，請半天才填，同一天), "
+                      "end_date(YYYY-MM-DD，連續好幾天整天請假時填最後一天)。change 時時間欄位填改完的樣子，改成整天就不填時間",
+     ["action", "date", "new_date", "start_time", "end_time", "end_date"]),
     ("confirm_leave", "使用者看過休假預覽、明確同意（例如「好」「確定」）時用，無參數。把預覽的那一筆寫進公司行事曆或取消；"
                       "使用者沒有明確同意時不要用", []),
 ]

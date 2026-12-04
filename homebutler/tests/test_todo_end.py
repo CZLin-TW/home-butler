@@ -127,5 +127,6 @@ class ReopenTests(TodoTestBase):
             self.assertEqual((todo.status, todo.archived_at, todo.light_reminder), ("open", None, True))
             self.assertTrue(service.reopen(s, dad, now, title="收衣服").message.startswith("❌ 最近 7 天沒有"))
             service.complete(s, dad, now.replace(hour=0), todo_id=todo.id)
+            todo.completed_at = now                                                    # not the real clock
             later = now + timedelta(days=8)
             self.assertFalse(service.reopen(s, dad, later, title="收衣服").ok)          # too long ago

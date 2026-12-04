@@ -1,7 +1,8 @@
 """Writing the member's own leave into the company calendar through Notion's MCP (docs/assistant-upgrade-plan.md §5).
 
 The butler can only propose; the code decides what is written:
-- `propose` makes a preview and keeps it (per member, 10 minutes). It writes nothing.
+- `propose` makes a preview and keeps it (per member, 10 minutes). It writes nothing. Adding, cancelling, or
+  changing the day or time of a leave (the same page, so it keeps who made it).
 - `confirm` writes exactly that preview, and only in a later message than the one that made it, so "ask
   first, write after the member says yes" holds whatever the model does.
 Adding follows the company's way of writing leave: title 休假, 類型 個人休假, person = the member, Date
@@ -34,7 +35,7 @@ KEEP = timedelta(minutes=10)
 
 @dataclass
 class Proposal:
-    action: str                       # add | cancel
+    action: str                       # add | cancel | change
     text: str                         # what the member was shown
     label: str                        # the leave itself, for the reply after writing
     turn: int                         # the message that made it
@@ -88,10 +89,13 @@ class LeaveDesk:
         """Called by the Notion job with each fresh read: what HB wrote is now in it (and is it counted as
         leave?), what it cancelled is now gone."""
         seen = {item.get("_page_id", "").replace("-", ""): item for item in items}
-        for page in list(self.written.get(member_id, {})):
+        for page, span in list(self.written.get(member_id, {}).items()):
             item = seen.get(page.replace("-", ""))
             if item is None:
                 continue
+            dates = item.get("Date") if isinstance(item.get("Date"), dict) else {}
+            if leave_rules._span(dates.get("start") or "", dates.get("end"), self.zone) != span:
+                continue                                    # this read is older than HB's change; wait for the next
             del self.written[member_id][page]
             if leave_rules.LEAVE_MARK not in str(item.get(leave_rules.LEAVE_FIELD) or "") and self.say:
                 self.say(member_id, "⚠️ 剛寫進公司行事曆的休假，公司的「名稱分析」沒有把它算成休假，"
@@ -112,40 +116,69 @@ class LeaveDesk:
 
     # ── proposing and confirming ───────────────────────────────────────────
 
-    def propose(self, member_id: int, turn: int, action: str, day, start=None, end=None, last=None) -> str:
-        if self.link.status(member_id) != "linked":
-            return "❌ 還沒連結 Notion，請先說「連結 Notion」"
-        try:
-            day, start, end, last = parse_date(day), parse_time(start), parse_time(end), parse_date(last)
-        except ValueError as error:
-            return f"❌ {error}"
-        if day is None:
-            return "❌ 請告訴我哪一天"
-        if action == "cancel":
-            found = [f for f in self.my_leave(member_id, day) if f[1].date() <= day < (f[2] - timedelta(microseconds=1)).date() + timedelta(days=1)]
-            if not found:
-                return f"❌ 公司行事曆上 {_when(day, None, None, None).replace(' 整天', '')} 沒有你的休假"
-            text = f"要取消 {_when(day, None, None, None).replace(' 整天', '')} 的休假（共 {len(found)} 筆，會移到 Notion 的垃圾桶，可以還原）嗎？回「好」我就取消。"
-            with self.lock:
-                self.pending[member_id] = Proposal("cancel", text, "", turn, self.clock(), page_ids=[f[0] for f in found])
-            return "📝 " + text
+    def _dates(self, day: date, start, end, last):
+        """The Date fields for a leave, the instants to check after writing, and how it reads; or the reason
+        it does not fit (a string)."""
         if (start is None) != (end is None):
             return "❌ 半天的休假要有開始和結束時間；整天的不用填時間"
         if start is not None and (last is not None or end <= start):
             return "❌ 有時間的休假只能在同一天，而且結束要在開始之後"
         if last is not None and last <= day:
             return "❌ 結束日期要在開始日期之後"
-        properties = {"Event": TITLE, "類型": KIND, "person": [f"user://{self.link.user_id(member_id)}"]}
         if start is None:
-            properties.update({"date:Date:start": day.isoformat(), "date:Date:is_datetime": 0})
-            if last is not None:
-                properties["date:Date:end"] = last.isoformat()
-            expected = None
-        else:
-            begins, ends = datetime.combine(day, start, self.zone), datetime.combine(day, end, self.zone)
-            properties.update({"date:Date:start": begins.isoformat(), "date:Date:end": ends.isoformat(), "date:Date:is_datetime": 1})
-            expected = (begins, ends)
-        label = f"休假 {_when(day, start, end, last)}"
+            fields = {"date:Date:start": day.isoformat(), "date:Date:end": last.isoformat() if last else None, "date:Date:is_datetime": 0}
+            return fields, None, _when(day, None, None, last)
+        begins, ends = datetime.combine(day, start, self.zone), datetime.combine(day, end, self.zone)
+        fields = {"date:Date:start": begins.isoformat(), "date:Date:end": ends.isoformat(), "date:Date:is_datetime": 1}
+        return fields, (begins, ends), _when(day, start, end, None)
+
+    def _on(self, member_id: int, day: date) -> list[tuple[str, datetime, datetime]]:
+        return [f for f in self.my_leave(member_id, day) if f[1].date() <= day < (f[2] - timedelta(microseconds=1)).date() + timedelta(days=1)]
+
+    def _shown(self, leave: tuple[str, datetime, datetime]) -> str:
+        _, begins, ends = leave
+        whole = begins.time() == time(0) and ends.time() == time(0)
+        last = (ends - timedelta(days=1)).date() if whole else None
+        return _when(begins.date(), None if whole else begins.time(), None if whole else ends.time(),
+                     last if last and last != begins.date() else None)
+
+    def propose(self, member_id: int, turn: int, action: str, day, start=None, end=None, last=None, new_day=None) -> str:
+        """action: add, cancel, or change (`day` is the leave's day now; `new_day`, or the same day, with the new
+        times or last day)."""
+        if self.link.status(member_id) != "linked":
+            return "❌ 還沒連結 Notion，請先說「連結 Notion」"
+        try:
+            day, start, end, last, new_day = parse_date(day), parse_time(start), parse_time(end), parse_date(last), parse_date(new_day)
+        except ValueError as error:
+            return f"❌ {error}"
+        if day is None:
+            return "❌ 請告訴我哪一天"
+        day_text = _when(day, None, None, None).replace(" 整天", "")
+        if action in ("cancel", "change"):
+            found = self._on(member_id, day)
+            if not found:
+                return f"❌ 公司行事曆上 {day_text} 沒有你的休假"
+        if action == "cancel":
+            text = f"要取消 {day_text} 的休假（共 {len(found)} 筆，會移到 Notion 的垃圾桶，可以還原）嗎？回「好」我就取消。"
+            with self.lock:
+                self.pending[member_id] = Proposal("cancel", text, "", turn, self.clock(), page_ids=[f[0] for f in found])
+            return "📝 " + text
+        if action == "change" and len(found) > 1:
+            return (f"❌ {day_text} 有 {len(found)} 筆休假（{'、'.join(self._shown(f) for f in found)}），"
+                    "目前只能改只有一筆的日子；可以先取消再重新請")
+        dates = self._dates(new_day or day, start, end, last)
+        if isinstance(dates, str):
+            return dates
+        fields, expected, when_text = dates
+        label = f"休假 {when_text}"
+        if action == "change":
+            text = f"要把公司行事曆上的休假 {self._shown(found[0])} 改成 {when_text} 嗎？回「好」我就改。"
+            with self.lock:
+                self.pending[member_id] = Proposal("change", text, label, turn, self.clock(), properties=fields, expected=expected,
+                                                   page_ids=[found[0][0]])
+            return "📝 " + text
+        properties = {"Event": TITLE, "類型": KIND, "person": [f"user://{self.link.user_id(member_id)}"],
+                      **{k: v for k, v in fields.items() if v is not None}}
         text = f"要在公司行事曆加上：{label}（人員：你）嗎？回「好」我就寫進去。"
         with self.lock:
             self.pending[member_id] = Proposal("add", text, label, turn, self.clock(), properties=properties, expected=expected)
@@ -167,6 +200,12 @@ class LeaveDesk:
                 for page in found.page_ids:
                     self.written.get(member_id, {}).pop(page, None)
                 return "✅ 已取消那天的休假（在 Notion 的垃圾桶，可以還原）"
+            if found.action == "change":
+                page_id = found.page_ids[0]
+                self.link.tool(member_id, "notion-update-page", {"page_id": page_id, "command": "update_properties",
+                                                                 "properties": found.properties, "allow_async": False})
+                self.written.setdefault(member_id, {})[page_id] = self._span_of(found.properties)
+                return f"✅ 已改成：{found.label}{self._check(member_id, page_id, found.expected)}"
             page = {"properties": found.properties}
             if self.template:
                 page["template_id"] = self.template

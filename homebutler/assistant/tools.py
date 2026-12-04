@@ -36,7 +36,7 @@ DEVICE_KINDS = {"control_ac": ("ac", "空調"), "control_ir": ("ir", "IR 設備"
 TYPES = {"str": {"type": "string"}, "int": {"type": "integer"}, "num": {"type": "number"}, "bool": {"type": "boolean"},
          "intlist": {"type": "array", "items": {"type": "integer"}}}
 ARG_TYPES = {**ARG_KEY_TYPES, "todo_id": "int", "content": "str", "end_date": "str", "end_time": "str", "no_end": "bool",
-             "action": "str", "start_time": "str"}
+             "action": "str", "start_time": "str", "new_date": "str"}
 FAILED = "抱歉，系統暫時出了點問題，請稍後再試。"
 NOT_UNDERSTOOD = "抱歉，我沒有理解您的意思，可以再說一次嗎？"
 VERBATIM = {"request_leave", "confirm_leave", "my_leave"}   # their result is the reply, word for word
@@ -144,10 +144,10 @@ class ToolButler:
                 return desk.listing(turn.member_id, turn.local.date())
             if name == "confirm_leave":
                 return desk.confirm(turn.member_id, turn.serial)
-            if data.get("action") not in ("add", "cancel"):
-                return "❌ action 要是 add 或 cancel"
+            if data.get("action") not in ("add", "cancel", "change"):
+                return "❌ action 要是 add、cancel 或 change"
             return desk.propose(turn.member_id, turn.serial, data["action"], data.get("date"), data.get("start_time"),
-                                data.get("end_time"), data.get("end_date"))
+                                data.get("end_time"), data.get("end_date"), data.get("new_date"))
         if name in NOTION_TOOLS:
             link = self.services.notion_link
             if link is None:
