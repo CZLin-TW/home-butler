@@ -5,6 +5,9 @@ Checks (each on its own; one failing never skips the others):
   reports through HA is not judged while HA is away (that alert covers it);
 - Home Assistant's connection to this service: down for more than 15 minutes (new: HA is now the only
   way to the devices, so its absence matters more than any one computer);
+- the small unattended services on a machine HA reads (its "watchdogs"): one of them unhealthy for more than
+  30 minutes (2026-12-11: the phone's way into the home Mac lost its login and no one knew for 16 hours).
+  Judged only on a fresh report; one that is paused on purpose is not judged;
 - the theater relay: 3 failed status reads in a row, checked only while HA is online and offers it;
 - presence: any occupancy sensor HA shares (the camera zones, the room groups) unavailable for more than
   15 minutes while HA itself is connected (2026-10-26: the camera sat waiting for a manual reconnect for
@@ -26,7 +29,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
-from homebutler.domain import members, system_state
+from homebutler.domain import computers, members, system_state
 from homebutler.store.models import Computer
 
 log = logging.getLogger("homebutler.jobs.health")
@@ -34,6 +37,16 @@ HA_GRACE = timedelta(minutes=15)
 PRESENCE_GRACE = timedelta(minutes=15)
 THEATER_STREAK = 3
 UNHEALTHY_GRACE = timedelta(minutes=30)
+WATCHDOG_GRACE = timedelta(minutes=30)
+# What each service is for and what a person can do; one not listed is shown by its name.
+WATCHDOGS = {
+    "funnel": ("外網通道看門狗", ""),
+    "ha-core": ("HA 看門狗", ""),
+    "ha-webhook-relay": ("SwitchBot 推送轉送", ""),
+    "mac-metrics": ("電腦監控", ""),
+    "backup": ("每日備份", ""),
+    "claude-remote": ("Claude 手機遙控", "多半是登入過期：在那台電腦執行 claude auth login 重新登入，約半分鐘後自己恢復"),
+}
 # Supervisor's reasons, in words; others are shown as HA names them.
 UNHEALTHY_REASONS = {
     "update_rollback": "上次的更新失敗、已退回舊版",
@@ -69,6 +82,7 @@ class Health:
         self.ha_lost_at: datetime | None = None
         self.presence_lost: dict[str, datetime] = {}     # sensor name -> first seen unavailable
         self.unhealthy_since: datetime | None = None
+        self.watchdogs_down: dict[str, datetime] = {}    # state key -> first seen unhealthy
 
     def _report(self, key: str, bad: bool, bad_text: str, ok_text) -> None:
         now = self.clock()
@@ -161,6 +175,31 @@ class Health:
                          "處理：請 Claude 查看（ha resolution info）；更新失敗退回的，通常手動更新一次就好",
                          lambda outage: "")
 
+    def watchdogs(self) -> None:
+        if not self.link.online():
+            self.watchdogs_down = {}       # no fresh report: HA's own alert covers this
+            return
+        now = self.clock()
+        with self.store.transaction() as s:
+            found = [(c.id, c.hostname or "電腦", (c.current or {}).get("watchdogs") or [])
+                     for c in s.scalars(select(Computer)) if c.source and computers.online(c, now)]
+        down = {}
+        for computer_id, host, services in found:
+            for service in services:
+                name = service["name"]
+                key = f"watchdog:{computer_id}:{name}"
+                label, remedy = WATCHDOGS.get(name, (name, ""))
+                if service.get("paused"):
+                    continue
+                if service["healthy"]:
+                    self._report(key, False, "", lambda outage, label=label: f"🟢 背景服務恢復：{label}\n\n從通知起約 {humanize(outage)}")
+                    continue
+                down[key] = self.watchdogs_down.get(key, now)
+                if now - down[key] >= WATCHDOG_GRACE:
+                    self._report(key, True, f"🔴 背景服務異常：{label}\n\n{host}\n已超過 30 分鐘不正常\n\n"
+                                            f"處理：{remedy or '請 Claude 查看那台電腦的背景服務狀態'}", lambda outage: "")
+        self.watchdogs_down = down
+
     def theater_relay(self) -> None:
         if self.theater is None or not self.link.can("theater_relay"):
             self.theater_failures = 0
@@ -186,7 +225,7 @@ class Health:
                      lambda outage: "✅ HomeButler 的資料庫備份恢復正常。")
 
     def run(self) -> None:
-        for check in (self.computers, self.home_assistant, self.presence, self.ha_system, self.theater_relay, self.backups):
+        for check in (self.computers, self.home_assistant, self.presence, self.ha_system, self.watchdogs, self.theater_relay, self.backups):
             try:
                 check()
             except Exception:

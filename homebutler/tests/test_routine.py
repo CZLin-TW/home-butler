@@ -224,6 +224,55 @@ class HealthTests(Base):
         health.run()
         self.assertTrue(all("不健康" not in text for _, text in self.push.sent))
 
+    def watchdog(self, **service):
+        with self.store.transaction() as s:
+            if s.query(Computer).first() is None:
+                s.add(Computer(source="mac", hostname="Mac mini", current={}))
+                s.flush()
+            s.query(Computer).one().current = {"watchdogs": [{"name": "claude-remote", "healthy": True, "paused": False, **service},
+                                                             {"name": "new-one", "healthy": True, "paused": False}]}
+            s.query(Computer).one().last_heartbeat_at = self.clock()
+
+    def test_a_watchdog_unhealthy_for_30_minutes_is_announced_once_and_its_recovery(self):
+        health = self.make()
+        self.watchdog()
+        health.run()
+        self.watchdog(healthy=False)
+        health.run()
+        self.clock.advance(minutes=29)
+        self.watchdog(healthy=False)
+        health.run()
+        self.assertEqual(self.push.sent, [])
+        self.clock.advance(minutes=2)
+        self.watchdog(healthy=False)
+        health.run()
+        health.run()
+        self.assertEqual(len(self.push.sent), 1)
+        self.assertIn("背景服務異常：Claude 手機遙控", self.push.sent[0][1])
+        self.assertIn("claude auth login", self.push.sent[0][1])
+        self.watchdog()
+        health.run()
+        self.assertEqual(len(self.push.sent), 2)
+        self.assertIn("🟢 背景服務恢復：Claude 手機遙控", self.push.sent[-1][1])
+
+    def test_a_watchdog_is_not_judged_when_paused_or_on_an_old_report_or_without_ha(self):
+        health = self.make()
+        self.watchdog(healthy=False, paused=True)
+        health.run()
+        self.clock.advance(minutes=31)
+        self.watchdog(healthy=False, paused=True)
+        health.run()
+        self.assertEqual(self.push.sent, [])
+        self.watchdog(healthy=False)
+        health.run()
+        self.clock.advance(minutes=31)               # the report is now 31 minutes old
+        health.run()
+        self.watchdog(healthy=False)
+        health.run()                                 # fresh again: the grace starts over
+        self.link.up = False
+        health.run()
+        self.assertTrue(all("背景服務" not in text for _, text in self.push.sent))
+
     def test_theater_needs_three_failures(self):
         health = self.make()
         self.theater_ok = False
