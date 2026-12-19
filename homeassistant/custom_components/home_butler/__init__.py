@@ -86,7 +86,13 @@ async def async_setup_entry(hass, entry):
     task = hass.async_create_background_task(link.run(), "HomeButler outbound link")
     if reader:
         reading = hass.async_create_background_task(reader.run(), "HomeButler computer reader")
-        entry.async_on_unload(reading.cancel)
+
+        def stop_reading() -> None:
+            # Task.cancel() returns True; HA 2026.12 treats a non-None result from an
+            # on_unload callback as a job to schedule and fails the whole unload.
+            reading.cancel()
+
+        entry.async_on_unload(stop_reading)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = (link, task)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     return True
