@@ -107,7 +107,7 @@ class RegistryTests(StoreTest):
             s.add(DeviceSetting(name="感測一", kind="sensor", temperature_offset=-0.5, humidity_offset=3))
         link.uncertain.add(hid(3))
         with self.store.transaction() as s:
-            self.assertEqual(devices.sample(s, link.state(), datetime(2026, 10, 21, tzinfo=timezone.utc)), {"sensors": 1, "acs": 1})
+            self.assertEqual(devices.sample(s, link.state(), datetime(2026, 10, 21, tzinfo=timezone.utc)), {"sensors": 1, "acs": 1, "areas": 0})
             reading = s.query(SensorReading).one()
             self.assertEqual((reading.temperature, reading.humidity), (27.5, 100.0))      # offset, and clamped
             self.assertEqual(s.query(AcReading).one().power, "on")                       # 冷氣二 is uncertain: skipped

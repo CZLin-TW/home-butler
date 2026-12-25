@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from homebutler.api.auth import DashboardUser, dashboard_user
-from homebutler.domain import computers, devices, households, rooms, schedules
+from homebutler.domain import areas, computers, devices, households, rooms, schedules
 from homebutler.frame import service as frame
 from homebutler.store.models import AcReading, Computer, ComputerMetric, Device, DeviceEntity, Household, SensorReading, utcnow
 
@@ -62,18 +62,15 @@ def page(request: Request, household_id: int) -> dict:
         default = _default(s, request)
         floors = {h.ha_floor_id: h.id for h in s.scalars(select(Household).where(Household.ha_floor_id.is_not(None)))}
         presence = [o for o in state["observations"] if floors.get(o.get("floor_id"), default) == household_id]
-
-        def location(device):
-            setting = settings.get(device.name)
-            return (setting.location if setting and setting.location else "") or device.area
-        acs = [{"name": d.name, "location": location(d), **devices.ac_view(next((climates.get(e.ha_id) for e in es if e.role == "climate"), None))}
+        acs = [{"name": d.name, "location": d.area, **devices.ac_view(next((climates.get(e.ha_id) for e in es if e.role == "climate"), None))}
                for d, es in _devices(s, "ac", household_id)]
-        irs = [{"name": d.name, "location": location(d),
+        irs = [{"name": d.name, "location": d.area,
                 "buttons": [{"label": e.label, "available": bool(buttons.get(e.ha_id, {}).get("available"))}
                             for e in devices.ordered_buttons(es, state)]}
                for d, es in _devices(s, "ir", household_id)]
-        sensors = [{"name": d.name, "location": location(d), "available": bool(live.get(d.name)),
+        sensors = [{"name": d.name, "location": d.area, "available": bool(live.get(d.name)),
                     **devices.adjusted(live.get(d.name, {}), settings.get(d.name))} for d, _ in _devices(s, "sensor", household_id)]
+        area_states = areas.views(s, state, household_id)
         machines = [{"id": c.id, "hostname": c.hostname, "ip": c.ip, "cpu_model": c.cpu_model, "gpu_model": c.gpu_model,
                      "online": computers.online(c, now), "last_heartbeat_at": c.last_heartbeat_at, "current": c.current}
                     for c in s.scalars(select(Computer).order_by(Computer.id))] if household_id == default else []
@@ -84,10 +81,11 @@ def page(request: Request, household_id: int) -> dict:
     module = app.state.modules.get("dehumidifier")
     dehumidifiers = (module.views() if shared else []) if module else None
     with app.state.store.transaction() as s:
-        ordered = rooms.ordered(s, household_id, [x["location"] for x in acs + irs + sensors + (dehumidifiers or [])])
+        ordered = rooms.ordered(s, household_id, [x["location"] for x in acs + irs + sensors + (dehumidifiers or [])]
+                                + [a["name"] for a in area_states])
     return {"generated_at": now, "rooms": ordered,
             "home_assistant": {k: state[k] for k in ("connected", "online", "received_at", "age_seconds", "stale_after_seconds", "capabilities")},
-            "acs": acs, "irs": irs, "sensors": sensors, "presence": presence,
+            "acs": acs, "irs": irs, "areas": area_states, "sensors": sensors, "presence": presence,
             "dehumidifiers": dehumidifiers, "computers": machines,
             "schedules": planned, "auto_off": auto_off, "automations": app.state.ha.automation_log() if shared else None,
             "frame": eink, "theater": shared,
@@ -98,7 +96,9 @@ def page(request: Request, household_id: int) -> dict:
 def devices_page(request: Request, user: DashboardUser = Depends(dashboard_user)):
     view = page(request, user.household_id)
     if user.member is None:
-        del view["presence"]      # who is in which room is for the family, not the wall tablet
+        del view["presence"]      # who is in which room is for the family, not the remote
+        for area in view["areas"]:
+            area.pop("occupied", None)
     return view
 
 
@@ -131,16 +131,26 @@ def _reading(row, part: str) -> dict:
 
 
 @router.get("/history")
-def history(request: Request, hours: int = 24, parts: str = "sensors,acs,computers,dehumidifiers",
+def history(request: Request, hours: int = 24, parts: str = "areas,sensors,acs,computers,dehumidifiers",
             user: DashboardUser = Depends(dashboard_user)):
-    """`parts` limits what is sent (computers report every minute, so theirs is the largest)."""
+    """`parts` limits what is sent (computers report every minute, so theirs is the largest).
+    `areas` brings `occupancy` with it, for members only."""
     if not 1 <= hours <= 24 * 31:
         raise HTTPException(422, "hours 需介於 1 至 744")
     wanted = set(parts.split(","))
     since = utcnow() - timedelta(hours=hours)
-    out = {"sensors": {}, "acs": {}, "computers": {}, "dehumidifiers": {}}
+    out = {"areas": {}, "sensors": {}, "acs": {}, "computers": {}, "dehumidifiers": {}}
     with request.app.state.store.transaction() as s:
         shared = user.household_id == _default(s, request)
+        if user.member is not None:
+            out["occupancy"] = {}
+        for area in areas.of_household(s, user.household_id) if "areas" in wanted else []:
+            rows = areas.readings_since(s, area, since)
+            if rows:
+                out["areas"][area.name] = rows
+            changes = areas.occupancy_since(s, area, since) if user.member is not None else []
+            if changes:
+                out["occupancy"][area.name] = changes
         # One device at a time, so each query walks the (device, t) index rather than the whole table.
         if "sensors" in wanted or "acs" in wanted:
             for device in list(s.scalars(select(Device).where(Device.kind.in_(("sensor", "ac")), Device.household_id == user.household_id)

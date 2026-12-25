@@ -147,7 +147,7 @@ class LightArea(Base):
     display_name: Mapped[str] = mapped_column(String(80), default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
-    room: Mapped[str] = mapped_column(String(100), default="")      # the Dashboard room it is shown in
+    room: Mapped[str] = mapped_column(String(100), default="")      # the HA area it is in; "": none
     removed_at: Mapped[datetime | None] = mapped_column()
 
     @property
@@ -322,7 +322,8 @@ class FoodItem(Base):
 
 class Device(Base):
     """Something the family sees as one device: an AC, an IR fan, a sensor, a presence zone. Made from
-    what HA shares; `kind` + `name` identify it, so a device keeps its history across HA renames of ids."""
+    what HA shares; `kind` + `name` identify it, so a device keeps its history across HA renames of ids.
+    `area` is the HA area's name, the only source of where a device is."""
     __tablename__ = "devices"
     __table_args__ = (UniqueConstraint("kind", "name", name="uq_devices_kind_name"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -350,9 +351,23 @@ class DeviceEntity(Base):
     device: Mapped[Device] = relationship(back_populates="entities")
 
 
+class Area(Base):
+    """An HA area with at least one state of its own (domain/areas.py). `ha_id` identifies it, so a rename
+    keeps its history; `kinds` is what it can tell: temperature | humidity | co2 | occupied."""
+    __tablename__ = "areas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id"))
+    ha_id: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    ha_floor_id: Mapped[str] = mapped_column(String(80), default="")
+    kinds: Mapped[list] = mapped_column(JSON, default=list)
+    last_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
+    removed_at: Mapped[datetime | None] = mapped_column()
+
+
 class Room(Base):
-    """Where the Dashboard lists a room. A room is the location text the devices carry (the 智能居家
-    setting, else the HA area); only the order lives here. Rooms without a row come after, by name."""
+    """Where the Dashboard lists a room. A room is an HA area by name (a dehumidifier's comes from the
+    智能居家 tab); only the order lives here. Rooms without a row come after, by name."""
     __tablename__ = "rooms"
     __table_args__ = (UniqueConstraint("household_id", "name", name="uq_rooms_household_name"),)
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -362,7 +377,8 @@ class Room(Base):
 
 
 class DeviceSetting(Base):
-    """A row of the hand-edited 智能居家 tab, matched to a device by name. Credentials are never copied."""
+    """A row of the hand-edited 智能居家 tab, matched to a device by name. Credentials are never copied.
+    `location` is read only by the dehumidifier module; everything else is where HA says it is."""
     __tablename__ = "device_settings"
     name: Mapped[str] = mapped_column(String(160), primary_key=True)
     kind: Mapped[str] = mapped_column(String(16))          # ac | ir | sensor | dehumidifier | other
@@ -387,6 +403,27 @@ class SensorReading(Base):
     humidity: Mapped[float | None] = mapped_column()
     co2: Mapped[float | None] = mapped_column()
     light_level: Mapped[int | None] = mapped_column(Integer)
+
+
+class AreaReading(Base):
+    __tablename__ = "area_readings"
+    __table_args__ = (Index("ix_area_readings", "area_id", "t"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    area_id: Mapped[int] = mapped_column(ForeignKey("areas.id"))
+    t: Mapped[datetime] = mapped_column()
+    temperature: Mapped[float | None] = mapped_column()
+    humidity: Mapped[float | None] = mapped_column()
+    co2: Mapped[float | None] = mapped_column()
+
+
+class AreaOccupancy(Base):
+    """One row per change; the state holds until the next row. Null: nobody could say."""
+    __tablename__ = "area_occupancy"
+    __table_args__ = (Index("ix_area_occupancy", "area_id", "t"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    area_id: Mapped[int] = mapped_column(ForeignKey("areas.id"))
+    t: Mapped[datetime] = mapped_column()
+    occupied: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class AcReading(Base):

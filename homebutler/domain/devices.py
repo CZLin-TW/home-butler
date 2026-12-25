@@ -5,8 +5,8 @@ sharing it (only judged while HA is online, so a disconnect never removes anythi
 the one linked to its HA floor, else the default. Values are HA's: an AC's state is its last command,
 not a reading of the unit (IR has no feedback), and while HA is away everything is unknown.
 
-The hand-edited 智能居家 tab only adds settings by name (location, sensor offsets, auto-off); it never
-decides what exists or how it is controlled.
+The hand-edited 智能居家 tab only adds settings by name (sensor offsets, auto-off); it never decides what
+exists, where it is or how it is controlled. Areas and their own state come along (domain/areas.py).
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from homebutler.domain import households
+from homebutler.domain import areas, households
 from homebutler.store.models import AcReading, Device, DeviceEntity, DeviceSetting, Household, SensorReading, utcnow
 
 MODE_INPUTS = {
@@ -125,6 +125,7 @@ def sync_registry(session: Session, state: dict, default_household: str) -> dict
         if ha_id not in seen_entities and entity.removed_at is None:
             entity.removed_at = now
     session.flush()
+    areas.sync(session, state, floors, default)
     return {"added": added, "removed": removed}
 
 
@@ -174,9 +175,9 @@ def ac_view(climate: dict | None) -> dict:
 
 
 def sample(session: Session, state: dict, at: datetime) -> dict:
-    """One history sample of every sensor and AC that has a known value now."""
+    """One history sample of every sensor, AC and area that has a known value now."""
     if not state["online"]:
-        return {"sensors": 0, "acs": 0}
+        return {"sensors": 0, "acs": 0, "areas": 0}
     settings = settings_by_name(session)
     devices = {(d.kind, d.name): d for d in session.scalars(select(Device).where(Device.removed_at.is_(None)))}
     sensors = acs = 0
@@ -196,4 +197,4 @@ def sample(session: Session, state: dict, at: datetime) -> dict:
         session.add(AcReading(device_id=device.id, t=at, power=view["power"], mode=view["mode"] or "",
                               temperature=view["temperature"], fan=view["fan"] or ""))
         acs += 1
-    return {"sensors": sensors, "acs": acs}
+    return {"sensors": sensors, "acs": acs, "areas": areas.sample(session, state, at)}

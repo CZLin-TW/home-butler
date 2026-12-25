@@ -249,10 +249,9 @@ def query_sensor(turn: Turn, d: dict):
 
 def query_devices(turn: Turn, d: dict):
     with turn.services.store.transaction() as s:
-        settings = devices.settings_by_name(s)
         found = list(s.scalars(select(Device).where(Device.removed_at.is_(None), Device.kind.in_(("ac", "ir", "sensor")))
                                .order_by(Device.kind, Device.name)))
-        lines = [f"• {x.name}（{context.KIND_LABELS[x.kind]}，{(settings[x.name].location if x.name in settings else '') or x.area or '未設定'}）"
+        lines = [f"• {x.name}（{context.KIND_LABELS[x.kind]}，{x.area or '未設定'}）"
                  for x in found]
     extra = turn.services.extra_actions.get("_devices")
     lines += [f"• {e['name']}（{context.KIND_LABELS.get(e['kind'], e['kind'])}，{e['location'] or '未設定'}）" for e in (extra() if extra else [])]

@@ -8,7 +8,7 @@ from homebutler.app import create_app
 from homebutler.domain import households, tokens
 from homebutler.domain.passwords import hash_password
 from homebutler.settings import Settings
-from homebutler.store.models import (AcReading, CalendarLink, Device, DeviceEntity, DeviceSetting, FoodItem, LightArea, Member, Remote,
+from homebutler.store.models import (AcReading, Area, AreaOccupancy, AreaReading, CalendarLink, Device, DeviceEntity, DeviceSetting, FoodItem, LightArea, Member, Remote,
                                      SensorReading, Todo, TodoTemplate, utcnow)
 from homebutler.tests.helpers import StoreTest
 
@@ -19,6 +19,7 @@ class FakeLink:
     def __init__(self):
         self.hue = []
         self.frame = None
+        self.light = {"id": "g1", "hue_name": "Living", "resource_type": "grouped_light"}
 
     def frame_report(self):
         return self.frame
@@ -29,7 +30,9 @@ class FakeLink:
                 "environment": [{"name": "感測一", "kind": "humidity", "value": 50.0, "available": True}],
                 "climates": [{"id": "c1", "name": "冷氣一", "available": True, "uncertain": False, "hvac_mode": "off",
                               "temperature": 26, "fan_mode": "auto", "source_updated_at": 1}],
-                "ir_buttons": [{"id": "b1", "available": True}]}
+                "ir_buttons": [{"id": "b1", "available": True}],
+                "areas": [{"id": "one", "name": "房間一", "floor_id": "", "readings": {"temperature": 25.5, "occupied": True}},
+                          {"id": "three", "name": "房間三", "floor_id": "", "readings": {"humidity": None}}]}
 
     def automation_log(self):
         return {"online": True, "shared": False, "received_at": None, "rules": [], "runs": []}
@@ -37,7 +40,7 @@ class FakeLink:
     async def hue_command(self, action, payload):
         self.hue.append((action, payload))
         if action == "hue.list_areas":
-            return {"status": "success", "result": {"areas": [{"id": "g1", "hue_name": "Living", "resource_type": "grouped_light"}]}}
+            return {"status": "success", "result": {"areas": [self.light]}}
         return {"status": "success", "result": {"ok": True}}
 
 
@@ -64,8 +67,8 @@ class ApiTests(StoreTest):
             home = households.ensure(s, "A")
             dad = Member(household_id=home.id, name="爸", line_user_id="U1", active=True)
             s.add_all([dad, Remote(household_id=home.id, name="牆上", password_hash=hash_password("1234"))])
-            ac, sensor = Device(kind="ac", name="冷氣一", household_id=home.id), Device(kind="sensor", name="感測一", household_id=home.id)
-            s.add_all([ac, sensor, DeviceSetting(name="感測一", kind="sensor", location="房間一", humidity_offset=2.0)])
+            ac, sensor = Device(kind="ac", name="冷氣一", household_id=home.id), Device(kind="sensor", name="感測一", household_id=home.id, area="房間一")
+            s.add_all([ac, sensor, DeviceSetting(name="感測一", kind="sensor", location="試算表的位置", humidity_offset=2.0)])
             s.flush()
             s.add_all([DeviceEntity(device_id=ac.id, ha_id="c1", entity_id="climate.one", role="climate"),
                        DeviceEntity(device_id=sensor.id, ha_id="h1", entity_id="sensor.h", role="humidity"),
@@ -139,6 +142,28 @@ class ApiTests(StoreTest):
         self.commands.outcome = {"status": "unknown", "message": "未確認"}
         self.assertEqual(self.client.post("/v2/devices/ac/冷氣一", json={"power": "off"}, headers=self.headers()).status_code, 504)
         self.assertEqual(self.client.post("/v2/devices/ac/沒有", json={"power": "off"}, headers=self.headers()).status_code, 409)
+
+    def test_areas_and_who_is_there_only_for_members(self):
+        remote, now = self.headers(str(self.remote_id), "remote"), utcnow()
+        with self.store.transaction() as s:
+            home, other = s.query(Member).one().household_id, households.ensure(s, "B").id
+            one = Area(ha_id="one", name="房間一", household_id=home, kinds=["occupied", "temperature"])
+            s.add_all([one, Area(ha_id="three", name="房間三", household_id=home, kinds=["humidity"]),
+                       Area(ha_id="two", name="房間二", household_id=other, kinds=["temperature"])])
+            s.flush()
+            s.add_all([AreaReading(area_id=one.id, t=now - timedelta(hours=h), temperature=20.0 + h) for h in (30, 2, 1)])
+            s.add_all([AreaOccupancy(area_id=one.id, t=now - timedelta(hours=h), occupied=o) for h, o in ((30, True), (2, None))])
+        nothing = {"temperature": None, "humidity": None, "co2": None}
+        page = self.client.get("/v2/devices", headers=self.headers()).json()
+        self.assertEqual(page["areas"], [{"name": "房間一", **nothing, "temperature": 25.5, "occupied": True}, {"name": "房間三", **nothing}])
+        self.assertEqual(page["rooms"], ["房間一", "房間三"])                     # an area counts as a room without any device
+        self.assertEqual(self.client.get("/v2/devices", headers=remote).json()["areas"][0], {"name": "房間一", **nothing, "temperature": 25.5})
+        history = self.client.get("/v2/history", headers=self.headers()).json()
+        self.assertEqual({k: [r["temperature"] for r in v] for k, v in history["areas"].items()}, {"房間一": [22.0, 21.0]})
+        self.assertEqual([r["occupied"] for r in history["occupancy"]["房間一"]], [True, None])
+        seen = self.client.get("/v2/history", headers=remote).json()
+        self.assertEqual((list(seen["areas"]), "occupancy" in seen), (["房間一"], False))
+        self.assertEqual(self.client.get("/v2/history?parts=acs", headers=self.headers()).json()["areas"], {})
 
     def test_room_order_is_shared_and_set_by_members(self):
         with self.store.transaction() as s:
@@ -277,4 +302,7 @@ class ApiTests(StoreTest):
         remote = self.headers(str(self.remote_id), "remote")
         self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"room": "房間一"}, headers=remote).status_code, 403)
         self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"room": "房間一"}, headers=self.headers()).json()["room"], "房間一")
-        self.assertEqual(self.client.get("/v2/lighting", headers=remote).json()["areas"][0]["room"], "房間一")
+        self.assertEqual(self.client.get("/v2/lighting", headers=remote).json()["areas"][0]["room"], "房間一")      # an older integration
+        for place in ("房間二", ""):                                                                                # HA says where it is
+            self.link.light["area"] = place
+            self.assertEqual(self.client.get("/v2/lighting", headers=remote).json()["areas"][0]["room"], place)

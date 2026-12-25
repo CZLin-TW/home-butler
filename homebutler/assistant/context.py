@@ -58,7 +58,6 @@ def _ac_state(climate: dict | None) -> str:
 def device_info(session: Session, state: dict, extra: list[dict]) -> str:
     """Every device HA shares (ACs with their state, IR remotes with their buttons, sensors), plus those
     of optional modules (`extra`: {"name", "kind", "location"})."""
-    settings = devices.settings_by_name(session)
     climates = {c["id"]: c for c in state["climates"]}
     rows = session.execute(select(Device, DeviceEntity).join(DeviceEntity, DeviceEntity.device_id == Device.id)
                            .where(Device.removed_at.is_(None), DeviceEntity.removed_at.is_(None), Device.kind.in_(("ac", "ir", "sensor")))
@@ -73,12 +72,10 @@ def device_info(session: Session, state: dict, extra: list[dict]) -> str:
     lines = []
     for entry in found.values():
         device = entry["device"]
-        setting = settings.get(device.name)
-        location = (setting.location if setting and setting.location else device.area)
         labels = [e.label for e in devices.ordered_buttons(entry["buttons"], state)]
         buttons = f"，按鈕：{'、'.join(labels)}" if labels else ""
         state_part = _ac_state(entry["climate"]) if device.kind == "ac" else ""
-        lines.append(f"{device.name}（類型：{KIND_LABELS[device.kind]}，位置：{location}{buttons}{state_part}）")
+        lines.append(f"{device.name}（類型：{KIND_LABELS[device.kind]}，位置：{device.area}{buttons}{state_part}）")
     lines += [f"{e['name']}（類型：{KIND_LABELS.get(e['kind'], e['kind'])}，位置：{e['location']}）" for e in extra]
     return "、".join(lines) if lines else "目前沒有已設定的智能居家設備"
 

@@ -52,6 +52,7 @@ class Link:
     computers: list = field(default_factory=list)       # reports HA passed on, newest per machine
     unhealthy: list | None = None                        # Supervisor's reasons; None from an HA that does not say
     frame: dict | None = None                            # the e-ink frame's last report; None without one
+    areas: list | None = None                            # each area's state; None from an HA that does not say
     uncertain: set = field(default_factory=set)
     device_lane: dict = field(default_factory=dict)
     theater_lane: dict = field(default_factory=dict)
@@ -118,6 +119,7 @@ class Link:
             self.computers = list(snapshot.computers or [])
             self.unhealthy = list(snapshot.unhealthy) if snapshot.unhealthy is not None else None
             self.frame = snapshot.frame.model_dump() if snapshot.frame else None
+            self.areas = [i.model_dump() for i in snapshot.areas] if snapshot.areas is not None else None
             listeners = list(self.listeners)
         for listener in listeners:
             listener(self)
@@ -155,7 +157,9 @@ class Link:
                                   and c["hvac_mode"] is not None, "uncertain": c["id"] in self.uncertain}
                                  for c in self.climates],
                     "ir_buttons": [{**b, "available": online and "ir_control" in self.capabilities and b["available"]}
-                                   for b in self.ir_buttons]}
+                                   for b in self.ir_buttons],
+                    "areas": None if self.areas is None else
+                    [{**a, "readings": {k: v if online else None for k, v in a["readings"].items()}} for a in self.areas]}
 
     def climate(self, device_id: str) -> dict | None:
         found = [c for c in self.state()["climates"] if c["id"] == device_id]

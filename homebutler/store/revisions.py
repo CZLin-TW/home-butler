@@ -25,7 +25,7 @@ TOPICS = {
     "todos": "todos", "todo_templates": "todos",
     "food_items": "food",
     "schedules": "schedules", "auto_off_cycles": "schedules",
-    "devices": "devices", "device_entities": "devices", "device_settings": "devices", "rooms": "devices",
+    "devices": "devices", "device_entities": "devices", "device_settings": "devices", "rooms": "devices", "areas": "devices",
     "light_areas": "lighting",
 }
 KINDS = sorted(set(TOPICS.values()))
