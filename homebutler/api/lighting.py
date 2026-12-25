@@ -30,8 +30,9 @@ async def areas(request: Request, user: DashboardUser = Depends(dashboard_user))
             home = households.ensure(s, request.app.state.settings.default_household)
             rows = lighting_areas.discover(s, found, home.id)
             return [{**area, "area_id": rows[area["id"]].id, "display_name": rows[area["id"]].display_name,
-                     "reminders": rows[area["id"]].enabled, "is_default": rows[area["id"]].is_default}
-                    for area in found if area.get("id") in rows]
+                     "reminders": rows[area["id"]].enabled, "is_default": rows[area["id"]].is_default,
+                     "room": rows[area["id"]].room}
+                    for area in found if area.get("id") in rows and rows[area["id"]].household_id == user.household_id]
     return {"areas": await run_in_threadpool(sync)}
 
 
@@ -40,6 +41,7 @@ class AreaSettings(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
     reminders: bool | None = None
     is_default: bool | None = None
+    room: str | None = Field(default=None, max_length=100)     # "" shows it above the rooms
 
 
 @router.patch("/areas/{area_id}")
@@ -54,11 +56,14 @@ def area_settings(area_id: int, body: AreaSettings, request: Request, user: Dash
             area.display_name = body.display_name.strip()
         if body.reminders is not None:
             area.enabled = body.reminders
+        if body.room is not None:
+            area.room = body.room.strip()
         if body.is_default:
             s.query(LightArea).filter(LightArea.household_id == area.household_id).update({"is_default": False})
         if body.is_default is not None:
             area.is_default = body.is_default
-        return {"area_id": area.id, "display_name": area.display_name, "reminders": area.enabled, "is_default": area.is_default}
+        return {"area_id": area.id, "display_name": area.display_name, "reminders": area.enabled, "is_default": area.is_default,
+                "room": area.room}
 
 
 class State(BaseModel):

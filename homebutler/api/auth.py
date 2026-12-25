@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from homebutler.domain import members, tokens
-from homebutler.store.models import ApiToken, Member
+from homebutler.store.models import ApiToken, Household, Member, Remote
 
 MAX_ASSERTION_SECONDS = 300
 AUDIENCE = "homebutler"
@@ -73,6 +73,7 @@ class DashboardUser:
     role: str                 # "member" or "remote"
     member: Member | None     # the member, for role "member"
     remote_id: int | None     # the remote, for role "remote"
+    household_id: int         # the household this browser is looking at
 
 
 def _bearer(authorization: str) -> str:
@@ -92,6 +93,15 @@ def caller(scope: str):
     return check
 
 
+def _household(session, claims: dict, own: int) -> int:
+    """The household being looked at. A member may look at any of them; a remote is never allowed to choose,
+    so whatever it sends is ignored. (An automatic signal of where the device is will be applied here.)"""
+    chosen = claims.get("household")
+    if claims["role"] == "member" and type(chosen) is int and session.get(Household, chosen) is not None:
+        return chosen
+    return own
+
+
 def dashboard_user(request: Request, who: Caller = Depends(caller("dashboard")),
                    x_dashboard_assertion: str = Header(default="")) -> DashboardUser:
     """Dependency for Dashboard requests made on behalf of a signed-in person."""
@@ -108,9 +118,10 @@ def dashboard_user(request: Request, who: Caller = Depends(caller("dashboard")),
             remote_id = int(claims["sub"]) if claims["sub"].isdigit() else -1
             if not remotes.still_enabled(session, remote_id):
                 raise HTTPException(status.HTTP_403_FORBIDDEN, "這台遙控器已停用")
-            return DashboardUser("remote", None, remote_id)
+            return DashboardUser("remote", None, remote_id, _household(session, claims, session.get(Remote, remote_id).household_id))
         member = members.active_by_line_id(session, claims["sub"])
         if member is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "不是啟用中的家庭成員")
+        household_id = _household(session, claims, member.household_id)
         session.expunge(member)
-    return DashboardUser("member", member, None)
+    return DashboardUser("member", member, None, household_id)

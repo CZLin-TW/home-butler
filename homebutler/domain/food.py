@@ -2,14 +2,15 @@
 first is used (the one to eat first), and the reply says which."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from homebutler.domain.todos.service import Outcome, parse_date
-from homebutler.store.models import FoodItem, Member, utcnow
+from homebutler.store.models import FoodItem, Household, Member, utcnow
 
+RESTORE_DAYS = 7      # how long something used up can be put back
 EXPIRING_DAYS = 2     # the daily summary lists what is past or due within this many days
 
 
@@ -54,7 +55,7 @@ def add(session: Session, actor: Member | None, today: date, *, name: str, quant
     if count < 1:
         return Outcome(False, "❌ 數量要大於 0")
     home = household_id or (actor.household_id if actor else None)
-    if home is None:
+    if home is None or session.get(Household, home) is None:
         return Outcome(False, "❌ 不知道這項食品屬於哪一戶")
     item = FoodItem(household_id=home, name=name, quantity=count, unit=str(unit or "個").strip() or "個", expires_on=expires,
                     added_on=today, added_by=actor)
@@ -72,8 +73,33 @@ def consume(session: Session, household_id: int | None, *, item_id=None, name=No
     return Outcome(True, f"✅ 已標記 {label} 為已消耗")
 
 
+def recently_used(session: Session, household_id: int, now: datetime) -> list[FoodItem]:
+    """What restore() can still put back, latest first."""
+    return list(session.scalars(select(FoodItem).where(FoodItem.status == "consumed", FoodItem.household_id == household_id,
+                                                       FoodItem.consumed_at >= now - timedelta(days=RESTORE_DAYS))
+                                .order_by(FoodItem.consumed_at.desc(), FoodItem.id.desc())))
+
+
+def restore(session: Session, item_id: int, now: datetime) -> Outcome:
+    """Marked used up by mistake: back in stock with the quantity it had."""
+    item = session.get(FoodItem, item_id)
+    if item is None or item.status != "consumed" or item.consumed_at is None or item.consumed_at < now - timedelta(days=RESTORE_DAYS):
+        return Outcome(False, "❌ 找不到最近用完的這項食品")
+    item.status, item.consumed_at = "active", None
+    return Outcome(True, f"✅ 已把 {item.name} 放回庫存")
+
+
+def remove(session: Session, item_id: int) -> Outcome:
+    """Added by mistake: gone, with no record of having been used."""
+    item = _choose(session, None, item_id)
+    if item is None:
+        return Outcome(False, "❌ 找不到這項食品")
+    session.delete(item)
+    return Outcome(True, f"✅ 已刪除 {item.name}")
+
+
 def modify(session: Session, household_id: int | None, changes: dict, *, item_id=None, name=None) -> Outcome:
-    """changes: name, quantity (0 or less means used up), unit, expiry."""
+    """changes: name, quantity (0 or less means used up), unit, expiry, household_id (moves it there)."""
     item = _choose(session, household_id, item_id, name)
     if item is None:
         return Outcome(False, f"❌ 找不到 {name or '這項食品'}")
@@ -86,8 +112,12 @@ def modify(session: Session, household_id: int | None, changes: dict, *, item_id
     if quantity is not None and quantity <= 0:
         item.status, item.consumed_at = "consumed", utcnow()
         return Outcome(True, f"✅ {label} 已全部消耗")
-    if not any(changes.get(k) not in (None, "") for k in ("name", "quantity", "unit", "expiry")):
+    if not any(changes.get(k) not in (None, "") for k in ("name", "quantity", "unit", "expiry", "household_id")):
         return Outcome(False, f"❌ 找到 {label} 但沒收到任何要更新的欄位")
+    if changes.get("household_id"):
+        if session.get(Household, changes["household_id"]) is None:
+            return Outcome(False, "❌ 找不到這一戶")
+        item.household_id = changes["household_id"]
     if changes.get("name"):
         item.name = str(changes["name"]).strip()
     if quantity is not None:

@@ -54,8 +54,8 @@ def _call(request: Request, action):
 def listing(request: Request, user: DashboardUser = Depends(dashboard_user)):
     zone, now = _zone(request), utcnow()
     with request.app.state.store.transaction() as session:
-        return {"schedules": [schedules.as_dict(s, zone) for s in schedules.visible(session)],
-                "auto_off": schedules.auto_off_view(session, request.app.state.ha.state(), now, zone)}
+        return {"schedules": [schedules.as_dict(s, zone) for s in schedules.visible(session, user.household_id)],
+                "auto_off": schedules.auto_off_view(session, request.app.state.ha.state(), now, zone, user.household_id)}
 
 
 @router.post("")

@@ -1,4 +1,5 @@
-"""The Dashboard's to-dos, recurring to-dos and food. Members only (a remote tablet has no business here).
+"""The Dashboard's to-dos, recurring to-dos and food. Members only (a remote tablet has no business here),
+except the question of which household is being looked at.
 
 Everything is addressed by id. A refused change answers 409 with the reason; messages for someone else
 (a to-do assigned to them) are pushed on LINE after the change is saved.
@@ -17,7 +18,7 @@ from homebutler.api.auth import DashboardUser, dashboard_user
 from homebutler.domain import food
 from homebutler.domain.todos import service as todos
 from homebutler.domain.todos import templates
-from homebutler.store.models import FoodItem, LightArea, Member, Todo, TodoTemplate
+from homebutler.store.models import FoodItem, Household, LightArea, Member, Todo, TodoTemplate, utcnow
 
 log = logging.getLogger("homebutler.api")
 router = APIRouter(prefix="/v2")
@@ -49,6 +50,21 @@ def _result(request: Request, outcome, view=None):
     return {"message": outcome.message, **({"item": view} if view is not None else {})}
 
 
+def _applied(outcome):
+    """Inside a transaction: a refusal undoes everything done in it so far."""
+    if not outcome.ok:
+        raise HTTPException(409, outcome.message)
+    return outcome
+
+
+@router.get("/households")
+def households(request: Request, user: DashboardUser = Depends(dashboard_user)):
+    """The household being looked at and those to choose from. A remote only learns its own."""
+    with request.app.state.store.transaction() as s:
+        found = [{"id": h.id, "name": h.name} for h in s.scalars(select(Household).order_by(Household.id))]
+    return {"current": user.household_id, "households": [h for h in found if user.member or h["id"] == user.household_id]}
+
+
 # ── views ───────────────────────────────────────────────────────────────────
 
 def todo_view(t: Todo) -> dict:
@@ -73,7 +89,7 @@ def area_view(a: LightArea) -> dict:
 
 
 def food_view(i: FoodItem) -> dict:
-    return {"id": i.id, "name": i.name, "quantity": i.quantity, "unit": i.unit,
+    return {"id": i.id, "household_id": i.household_id, "name": i.name, "quantity": i.quantity, "unit": i.unit,
             "expires_on": i.expires_on.isoformat() if i.expires_on else None, "added_on": i.added_on.isoformat() if i.added_on else None,
             "added_by": i.added_by.name if i.added_by else None}
 
@@ -93,6 +109,15 @@ class NewTodo(BaseModel):
     light_area_ids: list[int] | None = None
 
 
+class Repeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rule: str
+    weekdays: list[int] | None = None
+    month_day: int | None = None
+    interval_days: int | None = None
+    end_date: str | None = None
+
+
 class TodoChanges(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str | None = Field(default=None, min_length=1, max_length=200)
@@ -104,6 +129,7 @@ class TodoChanges(BaseModel):
     visibility: str | None = None
     light_reminder: bool | None = None
     light_area_ids: list[int] | None = None
+    repeat: Repeat | None = None          # makes it the first of a new recurring to-do
 
 
 @router.get("/todos")
@@ -111,6 +137,7 @@ def todo_page(request: Request, user: DashboardUser = Depends(member)):
     with request.app.state.store.transaction() as s:
         me = s.get(Member, user.member.id)
         return {"todos": [todo_view(t) for t in todos.open_todos(s, me)],
+                "done": [{**todo_view(t), "completed_at": t.completed_at} for t in todos.recently_done(s, me, utcnow())],
                 "templates": [template_view(t) for t in templates.active(s, me)],
                 "light_areas": [area_view(a) for a in s.scalars(select(LightArea).where(LightArea.household_id == me.household_id)) if a.usable],
                 "members": [m.name for m in s.scalars(select(Member).where(Member.active.is_(True), Member.removed_at.is_(None)))]}
@@ -130,9 +157,36 @@ def add_todo(body: NewTodo, request: Request, user: DashboardUser = Depends(memb
 def change_todo(todo_id: int, body: TodoChanges, request: Request, user: DashboardUser = Depends(member)):
     changes = body.model_dump(exclude_unset=True)
     with request.app.state.store.transaction() as s:
-        outcome = todos.modify(s, s.get(Member, user.member.id), changes, todo_id=todo_id)
-        view = todo_view(outcome.todo) if outcome.ok else None
+        me = s.get(Member, user.member.id)
+        repeat, outcome = changes.pop("repeat", None), None
+        if changes or not repeat:
+            outcome = _applied(todos.modify(s, me, changes, todo_id=todo_id))
+        if repeat:
+            todo = outcome.todo if outcome else next(iter(todos.candidates(s, me, todo_id=todo_id)), None)
+            if todo is None:
+                raise HTTPException(409, "❌ 找不到這筆待辦")
+            made = _applied(templates.repeat(s, me, _today(request), todo, **repeat))
+            made.notices = outcome.notices if outcome else []
+            outcome = made
+        view = todo_view(outcome.todo)
     return _result(request, outcome, view)
+
+
+@router.delete("/todos/{todo_id}")
+def delete_todo(todo_id: int, request: Request, user: DashboardUser = Depends(member)):
+    """Not done, just gone. A recurring one skips this time: its next one appears at once."""
+    with request.app.state.store.transaction() as s:
+        outcome = _applied(todos.delete(s, s.get(Member, user.member.id), todo_id=todo_id))
+        if outcome.todo.template_id is not None:
+            templates.materialize(s, _today(request))
+    return _result(request, outcome)
+
+
+@router.post("/todos/{todo_id}/reopen")
+def reopen_todo(todo_id: int, request: Request, user: DashboardUser = Depends(member)):
+    with request.app.state.store.transaction() as s:
+        outcome = _applied(todos.reopen(s, s.get(Member, user.member.id), utcnow(), todo_id=todo_id))
+    return _result(request, outcome)
 
 
 @router.post("/todos/{todo_id}/complete")
@@ -190,8 +244,8 @@ def add_template(body: NewTemplate, request: Request, user: DashboardUser = Depe
 @router.patch("/todo-templates/{template_id}")
 def change_template(template_id: int, body: TemplateChanges, request: Request, user: DashboardUser = Depends(member)):
     with request.app.state.store.transaction() as s:
-        outcome = templates.modify(s, s.get(Member, user.member.id), _today(request), body.model_dump(exclude_unset=True),
-                                   template_id=template_id)
+        outcome = _applied(templates.modify(s, s.get(Member, user.member.id), _today(request), body.model_dump(exclude_unset=True),
+                                            template_id=template_id))
     return _result(request, outcome)
 
 
@@ -210,6 +264,7 @@ class NewFood(BaseModel):
     quantity: int = Field(default=1, ge=1, le=9999)
     unit: str = Field(default="個", max_length=20)
     expires_on: str | None = None
+    household_id: int | None = None       # None: the one being looked at
 
 
 class FoodChanges(BaseModel):
@@ -218,32 +273,49 @@ class FoodChanges(BaseModel):
     quantity: int | None = Field(default=None, ge=0, le=9999)
     unit: str | None = Field(default=None, max_length=20)
     expires_on: str | None = None
+    household_id: int | None = None       # moves it to the other household
 
 
 @router.get("/food")
 def food_page(request: Request, user: DashboardUser = Depends(member)):
     with request.app.state.store.transaction() as s:
-        return {"food": [food_view(i) for i in food.active(s, s.get(Member, user.member.id).household_id)]}
+        return {"food": [food_view(i) for i in food.active(s, user.household_id)],
+                "used": [{**food_view(i), "consumed_at": i.consumed_at} for i in food.recently_used(s, user.household_id, utcnow())]}
 
 
 @router.post("/food")
 def add_food(body: NewFood, request: Request, user: DashboardUser = Depends(member)):
     with request.app.state.store.transaction() as s:
         outcome = food.add(s, s.get(Member, user.member.id), _today(request), name=body.name, quantity=body.quantity,
-                           unit=body.unit, expiry=body.expires_on)
+                           unit=body.unit, expiry=body.expires_on, household_id=body.household_id or user.household_id)
     return _result(request, outcome)
 
 
 @router.patch("/food/{item_id}")
 def change_food(item_id: int, body: FoodChanges, request: Request, user: DashboardUser = Depends(member)):
-    changes = {"name": body.name, "quantity": body.quantity, "unit": body.unit, "expiry": body.expires_on}
+    changes = {"name": body.name, "quantity": body.quantity, "unit": body.unit, "expiry": body.expires_on, "household_id": body.household_id}
     with request.app.state.store.transaction() as s:
-        outcome = food.modify(s, s.get(Member, user.member.id).household_id, changes, item_id=item_id)
+        outcome = _applied(food.modify(s, None, changes, item_id=item_id))
     return _result(request, outcome)
 
 
 @router.delete("/food/{item_id}")
 def consume_food(item_id: int, request: Request, user: DashboardUser = Depends(member)):
+    """Used up (kept, and can be put back for a week). `remove` is for one added by mistake."""
     with request.app.state.store.transaction() as s:
-        outcome = food.consume(s, s.get(Member, user.member.id).household_id, item_id=item_id)
+        outcome = food.consume(s, None, item_id=item_id)
+    return _result(request, outcome)
+
+
+@router.post("/food/{item_id}/restore")
+def restore_food(item_id: int, request: Request, user: DashboardUser = Depends(member)):
+    with request.app.state.store.transaction() as s:
+        outcome = food.restore(s, item_id, utcnow())
+    return _result(request, outcome)
+
+
+@router.post("/food/{item_id}/remove")
+def remove_food(item_id: int, request: Request, user: DashboardUser = Depends(member)):
+    with request.app.state.store.transaction() as s:
+        outcome = food.remove(s, item_id)
     return _result(request, outcome)

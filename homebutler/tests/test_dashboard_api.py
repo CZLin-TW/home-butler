@@ -8,8 +8,8 @@ from homebutler.app import create_app
 from homebutler.domain import households, tokens
 from homebutler.domain.passwords import hash_password
 from homebutler.settings import Settings
-from homebutler.store.models import (AcReading, Device, DeviceEntity, DeviceSetting, FoodItem, LightArea, Member, Remote, SensorReading, Todo,
-                                     utcnow)
+from homebutler.store.models import (AcReading, CalendarLink, Device, DeviceEntity, DeviceSetting, FoodItem, LightArea, Member, Remote,
+                                     SensorReading, Todo, TodoTemplate, utcnow)
 from homebutler.tests.helpers import StoreTest
 
 KEY = "k" * 40
@@ -72,10 +72,10 @@ class ApiTests(StoreTest):
             _, self.key = tokens.issue(s, "dashboard", "Dashboard")
             self.remote_id = s.query(Remote).one().id
 
-    def headers(self, sub="U1", role="member"):
+    def headers(self, sub="U1", role="member", **claims):
         now = int(time.time())
         return {"Authorization": "Bearer " + self.key,
-                "X-Dashboard-Assertion": sign_assertion(KEY, {"aud": "homebutler", "sub": sub, "role": role, "iat": now, "exp": now + 60})}
+                "X-Dashboard-Assertion": sign_assertion(KEY, {"aud": "homebutler", "sub": sub, "role": role, "iat": now, "exp": now + 60, **claims})}
 
     def test_sign_in_questions(self):
         key = {"Authorization": "Bearer " + self.key}
@@ -164,3 +164,113 @@ class ApiTests(StoreTest):
         with self.store.transaction() as s:
             area = s.query(LightArea).one()
             self.assertEqual((area.name, area.is_default, area.usable), ("客廳燈", True, True))
+
+    def test_only_the_household_being_looked_at_is_sent(self):
+        with self.store.transaction() as s:
+            other = households.ensure(s, "B")
+            ac = Device(kind="ac", name="冷氣二", household_id=other.id)
+            s.add_all([ac, FoodItem(household_id=other.id, name="雞蛋", quantity=6, unit="顆", expires_on=date.today(), added_on=date.today())])
+            s.flush()
+            s.add(DeviceEntity(device_id=ac.id, ha_id="c2", entity_id="climate.two", role="climate"))
+            a, b = s.query(Member).one().household_id, other.id
+        there = self.headers(household=b)
+        self.assertEqual(self.client.get("/v2/households", headers=there).json(),
+                         {"current": b, "households": [{"id": a, "name": "A"}, {"id": b, "name": "B"}]})
+        page = self.client.get("/v2/devices", headers=there).json()
+        self.assertEqual(([x["name"] for x in page["acs"]], page["sensors"], page["presence"], page["computers"], page["theater"]),
+                         (["冷氣二"], [], [], [], False))
+        self.assertEqual(self.client.get("/v2/history", headers=there).json()["sensors"], {})
+        self.assertEqual(self.client.get("/v2/lighting", headers=there).json()["areas"], [])
+        self.assertEqual([f["name"] for f in self.client.get("/v2/food", headers=there).json()["food"]], ["雞蛋"])
+        self.assertEqual(len(self.client.get("/v2/todos", headers=there).json()["todos"]), 2)     # to-dos follow the person
+        home = self.client.get("/v2/devices", headers=self.headers(household=999)).json()          # unknown: the member's own
+        self.assertEqual(([x["name"] for x in home["acs"]], home["theater"], len(home["presence"])), (["冷氣一"], True, 1))
+        remote = self.headers(str(self.remote_id), "remote", household=b)                            # a remote cannot choose
+        self.assertEqual(self.client.get("/v2/households", headers=remote).json(), {"current": a, "households": [{"id": a, "name": "A"}]})
+        self.assertEqual([x["name"] for x in self.client.get("/v2/devices", headers=remote).json()["acs"]], ["冷氣一"])
+
+    def test_food_moves_household_and_used_up_is_not_removed(self):
+        with self.store.transaction() as s:
+            b = households.ensure(s, "B").id
+        food = lambda **claims: self.client.get("/v2/food", headers=self.headers(**claims)).json()
+        item = food()["food"][0]["id"]
+        self.assertEqual(self.client.patch(f"/v2/food/{item}", json={"household_id": 999, "name": "x"}, headers=self.headers()).status_code, 409)
+        self.assertEqual(food()["food"][0]["name"], "牛奶")
+        self.assertEqual(self.client.patch(f"/v2/food/{item}", json={"household_id": b}, headers=self.headers()).status_code, 200)
+        self.assertEqual((food()["food"], food(household=b)["food"][0]["household_id"]), ([], b))
+        self.assertEqual(self.client.delete(f"/v2/food/{item}", headers=self.headers(household=b)).status_code, 200)
+        self.assertEqual([f["name"] for f in food(household=b)["used"]], ["牛奶"])
+        self.assertEqual(self.client.post(f"/v2/food/{item}/restore", headers=self.headers(household=b)).status_code, 200)
+        self.assertEqual((food(household=b)["food"][0]["quantity"], food(household=b)["used"]), (1, []))
+        self.assertEqual(self.client.post(f"/v2/food/{item}/remove", headers=self.headers(household=b)).status_code, 200)
+        self.assertEqual((food(household=b)["food"], food(household=b)["used"]), ([], []))
+        made = {"name": "麵包", "expires_on": date.today().isoformat()}
+        self.client.post("/v2/food", json=made, headers=self.headers(household=b))
+        self.client.post("/v2/food", json={**made, "name": "起司", "household_id": b}, headers=self.headers())
+        self.assertEqual({f["name"] for f in food(household=b)["food"]}, {"麵包", "起司"})
+
+    def _todos(self):
+        return self.client.get("/v2/todos", headers=self.headers()).json()
+
+    def test_deleting_a_to_do_is_not_completing_it(self):
+        first, later = [t["id"] for t in self._todos()["todos"]]
+        self.assertEqual(self.client.delete(f"/v2/todos/{first}", headers=self.headers()).status_code, 200)
+        self.assertEqual(self._todos()["done"], [])
+        self.client.post(f"/v2/todos/{later}/complete", headers=self.headers())
+        page = self._todos()
+        self.assertEqual((page["todos"], [t["title"] for t in page["done"]]), ([], ["很久以後"]))
+        self.assertEqual(self.client.post(f"/v2/todos/{later}/reopen", headers=self.headers()).status_code, 200)
+        self.assertEqual([t["title"] for t in self._todos()["todos"]], ["很久以後"])
+        self.client.post("/v2/todo-templates", json={"title": "澆花", "rule": "daily"}, headers=self.headers())
+        now = next(t for t in self._todos()["todos"] if t["title"] == "澆花")
+        self.client.delete(f"/v2/todos/{now['id']}", headers=self.headers())
+        after = [t for t in self._todos()["todos"] if t["title"] == "澆花"]
+        self.assertEqual([t["due_date"] for t in after], [(date.fromisoformat(now["due_date"]) + timedelta(days=1)).isoformat()])
+        with self.store.transaction() as s:
+            s.get(Todo, later).source = "notion"
+        self.assertEqual(self.client.delete(f"/v2/todos/{later}", headers=self.headers()).status_code, 409)
+
+    def test_the_to_do_on_the_list_follows_its_rule(self):
+        self.client.post("/v2/todo-templates", json={"title": "澆花", "rule": "daily", "due_time": "08:00"}, headers=self.headers())
+        page = self._todos()
+        rule, todo = page["templates"][0]["id"], next(t for t in page["todos"] if t["title"] == "澆花")
+        self.client.patch(f"/v2/todos/{todo['id']}", json={"due_time": "09:30"}, headers=self.headers())       # this time only
+        self.client.patch(f"/v2/todo-templates/{rule}", json={"title": "澆陽台的花"}, headers=self.headers())
+        now = next(t for t in self._todos()["todos"] if t["id"] == todo["id"])
+        self.assertEqual((now["title"], now["due_time"], now["due_date"]), ("澆陽台的花", "09:30", todo["due_date"]))
+        wanted = date.fromisoformat(todo["due_date"]) + timedelta(days=2)
+        self.client.patch(f"/v2/todo-templates/{rule}", json={"rule": "weekly", "weekdays": [wanted.isoweekday()], "due_time": "10:00"},
+                          headers=self.headers())
+        mine = [t for t in self._todos()["todos"] if t["template_id"] == rule]
+        self.assertEqual([(t["due_date"], t["due_time"]) for t in mine], [(wanted.isoformat(), "10:00")])
+        self.assertEqual(self.client.patch(f"/v2/todo-templates/{rule}", json={"title": "x", "weekdays": []}, headers=self.headers()).status_code, 409)
+        self.assertEqual(self._todos()["templates"][0]["title"], "澆陽台的花")
+
+    def test_a_to_do_can_become_a_recurring_one(self):
+        first, later = self._todos()["todos"]
+        path, due = f"/v2/todos/{first['id']}", date.fromisoformat(first["due_date"])
+        self.assertEqual(self.client.patch(path, json={"title": "x", "repeat": {"rule": "weekly"}}, headers=self.headers()).status_code, 409)
+        self.assertEqual(self._todos()["todos"][0]["title"], "繳費")
+        weekday = (due + timedelta(days=3)).isoweekday()
+        made = self.client.patch(path, json={"title": "繳水費", "repeat": {"rule": "weekly", "weekdays": [weekday]}}, headers=self.headers())
+        self.assertEqual((made.status_code, made.json()["item"]["due_date"]), (200, (due + timedelta(days=3)).isoformat()))
+        page = self._todos()
+        self.assertEqual([t["title"] for t in page["todos"]].count("繳水費"), 1)
+        rule = page["templates"][0]["id"]
+        self.assertEqual(made.json()["item"]["template_id"], rule)
+        self.assertEqual(self.client.patch(path, json={"repeat": {"rule": "daily"}}, headers=self.headers()).status_code, 409)
+        self.client.delete(f"/v2/todo-templates/{rule}", headers=self.headers())
+        self.assertEqual(self.client.patch(path, json={"repeat": {"rule": "daily"}}, headers=self.headers()).status_code, 200)
+        self.client.post(path + "/complete", headers=self.headers())
+        with self.store.transaction() as s:
+            self.assertEqual(s.query(TodoTemplate).filter_by(active=True).count(), 1)
+            member = s.query(Member).one()
+            s.add(CalendarLink(member_id=member.id, todo_id=later["id"], event_id="e", series_id="series"))
+        self.assertEqual(self.client.patch(f"/v2/todos/{later['id']}", json={"repeat": {"rule": "daily"}}, headers=self.headers()).status_code, 409)
+
+    def test_members_choose_the_room_a_light_is_shown_in(self):
+        area_id = self.client.get("/v2/lighting", headers=self.headers()).json()["areas"][0]["area_id"]
+        remote = self.headers(str(self.remote_id), "remote")
+        self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"room": "房間一"}, headers=remote).status_code, 403)
+        self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"room": "房間一"}, headers=self.headers()).json()["room"], "房間一")
+        self.assertEqual(self.client.get("/v2/lighting", headers=remote).json()["areas"][0]["room"], "房間一")

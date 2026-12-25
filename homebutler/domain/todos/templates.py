@@ -12,9 +12,9 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from homebutler.domain.todos import lighting, recurrence
+from homebutler.domain.todos import lighting, recurrence, service
 from homebutler.domain.todos.service import VISIBILITY, Outcome, member_named, parse_date, parse_time, show_time
-from homebutler.store.models import Member, Todo, TodoTemplate
+from homebutler.store.models import CalendarLink, Member, Todo, TodoTemplate
 
 log = logging.getLogger("homebutler.todos")
 
@@ -142,6 +142,7 @@ def modify(session: Session, actor: Member | None, today: date, changes: dict, *
     template = found[0]
     if not changes:
         return Outcome(False, f"❌ 沒收到任何要更新的欄位（{title or template.title}）")
+    before = _state(template)
     try:
         kind = recurrence.BY_LABEL.get(changes["rule"], changes["rule"]) if changes.get("rule") else template.rule
         weekdays = recurrence.parse_weekdays(changes["weekdays"]) if "weekdays" in changes else tuple(template.weekdays or ())
@@ -192,7 +193,95 @@ def modify(session: Session, actor: Member | None, today: date, changes: dict, *
         except lighting.AreaError as error:
             return Outcome(False, f"❌ {error}")
         template.light_reminder = wanted and moment is not None
+    _follow(session, template, today, before)
     return Outcome(True, f"✅ 已更新週期提醒：{template.title}（{summary(template)}）🔁")
+
+
+def _state(template: TodoTemplate) -> dict:
+    return {"title": template.title, "assignee": template.assignee, "visibility": template.visibility,
+            "light": (template.light_reminder, {a.id for a in template.light_areas}), "time": (template.due_time, template.end_time),
+            "start": template.start_date,
+            "days": (template.rule, tuple(template.weekdays or ()), template.month_day, template.interval_days, template.start_date)}
+
+
+def _follow(session: Session, template: TodoTemplate, today: date, before: dict) -> None:
+    """The to-do already on the list follows the rule: only what this change touched, so what was changed for
+    that one time alone stays."""
+    session.flush()
+    todo = session.scalars(select(Todo).where(Todo.template_id == template.id, Todo.status == "open", Todo.archived_at.is_(None))
+                           .order_by(Todo.id.desc())).first()
+    if todo is None:
+        return
+    after = _state(template)
+    changed = {k for k in after if after[k] != before[k]}
+    if "title" in changed:
+        todo.title = template.title
+    if "assignee" in changed:
+        todo.assignee = template.assignee
+    if "visibility" in changed:
+        todo.visibility = template.visibility
+    old_day, old_at, old_end = todo.due_date, todo.due_time, (todo.end_date, todo.end_time)
+    if "days" in changed and not (template.rule == "every_n_days" and before["days"][0] == template.rule and "start" not in changed):
+        day = recurrence.next_occurrence(as_rule(template), today, None)
+        if day is not None and template.rule != "every_n_days" and session.scalar(select(Todo.id).where(
+                Todo.template_id == template.id, Todo.status == "done", Todo.due_date == day).limit(1)):
+            day = recurrence.next_occurrence(as_rule(template), today, day)      # that day's is already done
+        if day is not None:
+            todo.due_date = template.last_generated_on = day
+    if "time" in changed:
+        overnight = template.end_time is not None and template.end_time <= template.due_time
+        todo.due_time, todo.end_time = template.due_time, template.end_time
+        todo.end_date = todo.due_date + timedelta(days=1) if overnight and todo.due_date else None
+    elif todo.due_date != old_day:
+        todo.end_date, todo.end_time = service.check_end(todo.due_date, todo.due_time,
+                                                         *service._moved_end(old_day, old_at, old_end, todo.due_date, todo.due_time))
+    if "light" in changed:
+        todo.light_areas = list(template.light_areas)
+        todo.light_reminder = template.light_reminder and todo.due_time is not None
+    elif todo.due_time is None:
+        todo.light_reminder, todo.light_areas = False, []
+    session.flush()
+
+
+def repeat(session: Session, actor: Member | None, today: date, todo: Todo, *, rule: str, weekdays=None, month_day=None,
+           interval_days=None, end_date=None) -> Outcome:
+    """Makes a to-do that is already on the list the first one of a new rule (no second to-do appears)."""
+    if todo.source == "notion" or todo.read_only:
+        return Outcome(False, "❌ 外部行事曆的項目不能改成重複")
+    current = session.get(TodoTemplate, todo.template_id) if todo.template_id else None
+    if current is not None and current.active:
+        return Outcome(False, "❌ 這筆已經是重複的待辦")
+    if session.scalar(select(CalendarLink.id).where(CalendarLink.todo_id == todo.id, CalendarLink.series_id.is_not(None),
+                                                    CalendarLink.series_id != "")) is not None:
+        return Outcome(False, "❌ 這是 Google 日曆的重複行程，請在 Google 日曆修改")
+    if todo.end_date is not None and (todo.due_time is None or todo.end_time is None or (todo.end_date - todo.due_date).days > 1
+                                      or (todo.end_date > todo.due_date and todo.end_time >= todo.due_time)):
+        return Outcome(False, "❌ 跨好幾天的待辦不能改成重複")
+    kind, start = recurrence.BY_LABEL.get(rule, rule), todo.due_date or today
+    try:
+        candidate = recurrence.Rule(kind, start, recurrence.parse_weekdays(weekdays),
+                                    int(month_day or start.day) if kind == "monthly" else None,
+                                    int(interval_days) if kind == "every_n_days" and interval_days else None, parse_date(end_date))
+    except (TypeError, ValueError) as error:
+        return Outcome(False, f"❌ {error}")
+    problem = recurrence.validate(candidate)
+    first = None if problem else start if kind == "every_n_days" else recurrence._next_calendar(candidate, start, inclusive=True)
+    if first is None or (candidate.end and first > candidate.end):
+        return Outcome(False, f"❌ {problem or '這個規則在結束日期之前沒有任何一次'}")
+    if first != todo.due_date:
+        end = service._moved_end(todo.due_date, todo.due_time, (todo.end_date, todo.end_time), first, todo.due_time)
+        todo.due_date = first
+        todo.end_date, todo.end_time = end if todo.end_date else (None, todo.end_time)
+    template = TodoTemplate(household_id=todo.household_id, title=todo.title, rule=kind, weekdays=list(candidate.weekdays),
+                            month_day=candidate.month_day, interval_days=candidate.interval_days, due_time=todo.due_time,
+                            end_time=todo.end_time, assignee=todo.assignee, visibility=todo.visibility,
+                            light_reminder=todo.light_reminder, light_areas=list(todo.light_areas), start_date=start,
+                            end_date=candidate.end, created_by_id=actor.id if actor else None, last_generated_on=first)
+    session.add(template)
+    session.flush()
+    todo.template_id = template.id
+    session.flush()
+    return Outcome(True, f"✅ 已改成週期提醒：{template.title}（{summary(template)}）🔁", todo)
 
 
 def listing(templates: list[TodoTemplate]) -> str:

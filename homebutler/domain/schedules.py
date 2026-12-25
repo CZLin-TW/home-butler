@@ -184,11 +184,13 @@ def reconcile(session: Session, state: dict, now: datetime, zone: tzinfo) -> set
     return changed
 
 
-def auto_off_view(session: Session, state: dict, now: datetime, zone: tzinfo) -> list[dict]:
+def auto_off_view(session: Session, state: dict, now: datetime, zone: tzinfo, household_id: int | None = None) -> list[dict]:
     """Per AC: its settings as understood and where its automatic shutdown stands."""
     settings = devices.settings_by_name(session)
     out = []
     for device, ha_id in _acs(session):
+        if household_id is not None and device.household_id != household_id:
+            continue
         view = settings_view(settings.get(device.name), now, zone)
         power, cycle = _power(state, ha_id), _open_cycle(session, device.id)
         latest = session.scalars(select(Schedule).where(Schedule.cycle_id == cycle.id).order_by(Schedule.id.desc())).first() if cycle else None
@@ -269,10 +271,11 @@ def remove(session: Session, schedule_id: int, now: datetime) -> Schedule:
     return schedule
 
 
-def visible(session: Session) -> list[Schedule]:
-    return list(session.scalars(select(Schedule).where(
-        (Schedule.status == "pending") | (Schedule.status.in_(ATTENTION) & Schedule.dismissed_at.is_(None)))
-        .order_by(Schedule.due_at, Schedule.id)))
+def visible(session: Session, household_id: int | None = None) -> list[Schedule]:
+    query = select(Schedule).where((Schedule.status == "pending") | (Schedule.status.in_(ATTENTION) & Schedule.dismissed_at.is_(None)))
+    if household_id is not None:
+        query = query.where(Schedule.household_id == household_id)
+    return list(session.scalars(query.order_by(Schedule.due_at, Schedule.id)))
 
 
 def as_dict(schedule: Schedule, zone: tzinfo) -> dict:

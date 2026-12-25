@@ -147,6 +147,7 @@ class LightArea(Base):
     display_name: Mapped[str] = mapped_column(String(80), default="")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    room: Mapped[str] = mapped_column(String(100), default="")      # the Dashboard room it is shown in
     removed_at: Mapped[datetime | None] = mapped_column()
 
     @property

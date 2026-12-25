@@ -328,7 +328,26 @@ def leave_not_needed(session: Session, actor: Member | None, **selector) -> Outc
     return Outcome(True, f"✅ 「{todo.title}」不用請假，之後不再提醒", todo)
 
 
+def delete(session: Session, actor: Member | None, **selector) -> Outcome:
+    """Not wanted any more, or a mistake: off the list without counting as done (its Google event goes too).
+    One from Notion can only be ended there."""
+    todo, problem = _choose(session, actor, selector)
+    if todo is None:
+        return Outcome(False, problem or f"❌ 找不到「{selector.get('title') or ''}」")
+    if todo.source == "notion" or todo.read_only:
+        return Outcome(False, f"❌ 「{todo.title}」是外部行事曆的項目，請到原本的日曆上刪除")
+    todo.archived_at = utcnow()
+    session.flush()
+    return Outcome(True, f"✅ 已刪除「{todo.title}」", todo)
+
+
 REOPEN_DAYS = 7
+
+
+def recently_done(session: Session, actor: Member | None, now: datetime) -> list[Todo]:
+    """What reopen() can still put back, latest first."""
+    return list(session.scalars(select(Todo).where(Todo.status == "done", Todo.completed_at >= now - timedelta(days=REOPEN_DAYS),
+                                                   visible_to(actor)).order_by(Todo.completed_at.desc(), Todo.id.desc())))
 
 
 def reopen(session: Session, actor: Member | None, now: datetime, *, todo_id=None, title=None, date_orig=None) -> Outcome:
