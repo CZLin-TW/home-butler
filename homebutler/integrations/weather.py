@@ -267,7 +267,9 @@ class Weather:
                 "date": day.strftime("%m/%d"), "wx": daytime[0] if daytime else (weather[0][1] if weather else "無資料"),
                 "min_t": min(lows) if lows else None, "max_t": max(highs) if highs else None,
                 "min_at": min(feel_low) if feel_low else None, "max_at": max(feel_high) if feel_high else None,
-                "pop": max(rain) if rain else None, "observation": observation, "forecast": forecast}
+                "pop": max(rain) if rain else None,
+                # The agency drops a day's periods as they pass: by evening, "today" is tonight only.
+                "whole_day": any(h == 6 for h, _ in weather), "observation": observation, "forecast": forecast}
 
     def summary(self, when: str = "today", location: str | None = None) -> str:
         """The butler's answer (format as before)."""

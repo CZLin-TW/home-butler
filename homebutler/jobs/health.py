@@ -15,6 +15,9 @@ Checks (each on its own; one failing never skips the others):
 - HA's own system health: its Supervisor calls the system unhealthy for more than 30 minutes (2026-11: an
   update rolled back on 10/29 and every automatic update stayed blocked for nine days; HA otherwise ran
   normally, so no one noticed). Judged only while HA is connected and says (home_butler 1.13.0 and later);
+- the e-ink frame, once HA has one: an update over an hour late to reach its screen (it shows yesterday's
+  weather without looking broken), and its battery under 20% (fine again from 30%, its reading wavers).
+  Judged only while HA is connected;
 - the daily backup: no success for 30 hours.
 
 Only a change between fine and not fine is announced (LINE's free plan allows 200 pushes a month, and
@@ -30,6 +33,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 
 from homebutler.domain import computers, members, system_state
+from homebutler.frame import service as frame
 from homebutler.store.models import Computer
 
 log = logging.getLogger("homebutler.jobs.health")
@@ -38,6 +42,7 @@ PRESENCE_GRACE = timedelta(minutes=15)
 THEATER_STREAK = 3
 UNHEALTHY_GRACE = timedelta(minutes=30)
 WATCHDOG_GRACE = timedelta(minutes=30)
+FRAME_BATTERY_LOW, FRAME_BATTERY_FINE = 20, 30
 # What each service is for and what a person can do; one not listed is shown by its name.
 WATCHDOGS = {
     "funnel": ("外網通道看門狗", ""),
@@ -215,6 +220,22 @@ class Health:
         self._report("theater", bool(reason), f"🔴 劇院服務無回應\n\nHA 在線，但劇院狀態連續讀取失敗\n錯誤：{reason}",
                      lambda outage: f"🟢 劇院服務恢復\n\n無回應約 {humanize(outage)}")
 
+    def eink_frame(self) -> None:
+        report = self.link.frame_report() if self.link.online() else None
+        if report is None:
+            return
+        with self.store.transaction() as s:
+            enabled = frame.settings(s)["enabled"]
+        if enabled:
+            shown = (datetime.fromtimestamp(report["shown_at"], self.zone).strftime("%m/%d %H:%M") if report["shown_at"] else "從未")
+            self._report("frame", frame.late(report, True, self.clock()),
+                         f"🔴 電子相框沒有更新\n\n上次更新：{shown}\n已超過更新時間 1 小時\n\n處理：確認相框有電、連得到家裡的 Wi-Fi",
+                         lambda outage: f"🟢 電子相框恢復更新\n\n從通知起約 {humanize(outage)}")
+        battery = report["battery"]
+        if battery is not None and (battery < FRAME_BATTERY_LOW or battery >= FRAME_BATTERY_FINE):
+            self._report("frame_battery", battery < FRAME_BATTERY_LOW, f"🔴 電子相框電量剩 {battery}%\n\n處理：請充電",
+                         lambda outage: f"🟢 電子相框電量恢復（{battery}%）")
+
     def backups(self) -> None:
         if self.backup is None:
             return
@@ -225,7 +246,8 @@ class Health:
                      lambda outage: "✅ HomeButler 的資料庫備份恢復正常。")
 
     def run(self) -> None:
-        for check in (self.computers, self.home_assistant, self.presence, self.ha_system, self.watchdogs, self.theater_relay, self.backups):
+        for check in (self.computers, self.home_assistant, self.presence, self.ha_system, self.watchdogs, self.theater_relay,
+                      self.eink_frame, self.backups):
             try:
                 check()
             except Exception:

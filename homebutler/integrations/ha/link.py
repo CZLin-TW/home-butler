@@ -51,6 +51,7 @@ class Link:
     automations: dict | None = None
     computers: list = field(default_factory=list)       # reports HA passed on, newest per machine
     unhealthy: list | None = None                        # Supervisor's reasons; None from an HA that does not say
+    frame: dict | None = None                            # the e-ink frame's last report; None without one
     uncertain: set = field(default_factory=set)
     device_lane: dict = field(default_factory=dict)
     theater_lane: dict = field(default_factory=dict)
@@ -116,6 +117,7 @@ class Link:
             self.automations = snapshot.automations.model_dump() if snapshot.automations else None
             self.computers = list(snapshot.computers or [])
             self.unhealthy = list(snapshot.unhealthy) if snapshot.unhealthy is not None else None
+            self.frame = snapshot.frame.model_dump() if snapshot.frame else None
             listeners = list(self.listeners)
         for listener in listeners:
             listener(self)
@@ -130,6 +132,11 @@ class Link:
         """Why HA's Supervisor says it is unhealthy ([] when healthy); None while HA is away or does not say."""
         with self.lock:
             return list(self.unhealthy) if self.online() and self.unhealthy is not None else None
+
+    def frame_report(self) -> dict | None:
+        """The e-ink frame as HA last described it, kept while HA is away (its times say how old it is)."""
+        with self.lock:
+            return dict(self.frame) if self.frame is not None else None
 
     def state(self) -> dict:
         """What is known now; values read as unknown while offline."""

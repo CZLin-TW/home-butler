@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from homebutler.api.auth import DashboardUser, dashboard_user
 from homebutler.domain import computers, devices, households, rooms, schedules
+from homebutler.frame import service as frame
 from homebutler.store.models import AcReading, Computer, ComputerMetric, Device, DeviceEntity, Household, SensorReading, utcnow
 
 router = APIRouter(prefix="/v2")
@@ -38,6 +39,15 @@ def _default(session, request: Request) -> int:
     """The household everything without a floor of its own belongs to: presence sensors on no known floor, and
     the computers, automations, theater and dehumidifiers, which are not divided."""
     return households.ensure(session, request.app.state.settings.default_household).id
+
+
+def _frame(session, link, now) -> dict | None:
+    """The e-ink frame's card; None until HA has one configured."""
+    report = link.frame_report()
+    if report is None:
+        return None
+    chosen = frame.settings(session)
+    return {**chosen, **{k: report[k] for k in ("battery", "shown_at", "next_at")}, "late": frame.late(report, chosen["enabled"], now)}
 
 
 def page(request: Request, household_id: int) -> dict:
@@ -69,8 +79,9 @@ def page(request: Request, household_id: int) -> dict:
                     for c in s.scalars(select(Computer).order_by(Computer.id))] if household_id == default else []
         planned = [schedules.as_dict(x, zone) for x in schedules.visible(s, household_id)]
         auto_off = schedules.auto_off_view(s, state, now, zone, household_id)
+        shared = household_id == default
+        eink = _frame(s, app.state.ha, now) if shared else None
     module = app.state.modules.get("dehumidifier")
-    shared = household_id == default
     dehumidifiers = (module.views() if shared else []) if module else None
     with app.state.store.transaction() as s:
         ordered = rooms.ordered(s, household_id, [x["location"] for x in acs + irs + sensors + (dehumidifiers or [])])
@@ -78,7 +89,8 @@ def page(request: Request, household_id: int) -> dict:
             "home_assistant": {k: state[k] for k in ("connected", "online", "received_at", "age_seconds", "stale_after_seconds", "capabilities")},
             "acs": acs, "irs": irs, "sensors": sensors, "presence": presence,
             "dehumidifiers": dehumidifiers, "computers": machines,
-            "schedules": planned, "auto_off": auto_off, "automations": app.state.ha.automation_log() if shared else None, "theater": shared,
+            "schedules": planned, "auto_off": auto_off, "automations": app.state.ha.automation_log() if shared else None,
+            "frame": eink, "theater": shared,
             "options": {"ac": AC_OPTIONS, "schedule_targets": sorted(app.state.schedule_targets)}}
 
 

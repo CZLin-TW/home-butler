@@ -17,3 +17,5 @@ SQLAlchemy==2.0.54
 # The rebuilt service (homebutler/): versioned database structure changes.
 alembic==1.16.5
 psycopg[binary]==3.3.6
+# Draws the e-ink frame's weather picture (homebutler/frame/). 12.x: 13 needs Python 3.11 or later.
+Pillow==12.3.0

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 
-from homebutler.api import (devices_page, devices_relay, home, home_assistant, household, lighting, line, oauth, pairing,
+from homebutler.api import (devices_page, devices_relay, frame, home, home_assistant, household, lighting, line, oauth, pairing,
                             revisions, schedules, sign_in, telemetry)
 from homebutler.api.auth import Caller, caller
 from homebutler.domain import households
@@ -115,7 +115,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
     app.include_router(pairing.router)
     app.include_router(oauth.router)
     app.include_router(revisions.router)
-    for module in (sign_in, household, home, devices_page, lighting):
+    for module in (sign_in, household, home, devices_page, lighting, frame):
         app.include_router(module.router)
     from homebutler.domain.remotes import Guard
     app.state.remote_guard = Guard()
@@ -132,6 +132,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, she
         import httpx
         from homebutler.integrations.weather import Weather, tls_context
         app.state.butler_services.weather = Weather(settings.weather_api_key, httpx.Client(verify=tls_context()), zone)
+    from homebutler.frame.service import Frame
+    app.state.frame = Frame(store, app.state.butler_services.weather, zone)
     from homebutler import modules
     modules.install(app, jobs)          # may add schedule targets and butler actions of their own
     from homebutler.jobs.schedules import Scheduler

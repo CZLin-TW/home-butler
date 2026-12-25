@@ -58,6 +58,18 @@ class LinkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Snapshot.model_validate({**frame, "unhealthy": bad})
 
+    def test_the_frame_report_is_kept_while_ha_is_away(self):
+        said = {"type": "snapshot", "sequence": 1, "observations": []}
+        self.link.receive(self.socket, Snapshot.model_validate(said))
+        self.assertIsNone(self.link.frame_report())                      # no frame configured
+        self.link.receive(self.socket, Snapshot.model_validate({**said, "sequence": 2, "frame": {
+            "battery": 90, "asked_at": 1.0, "shown_at": 2.0, "next_at": 3.0, "pending": False}}))
+        self.now[0] += STALE_SECONDS + 1
+        self.assertEqual(self.link.frame_report()["battery"], 90)
+        for bad in ({"battery": 101}, {"battery": True}, {"asked_at": -1}, {"address": "x"}):
+            with self.assertRaises(ValueError):
+                Snapshot.model_validate({**said, "frame": bad})
+
     def test_old_sockets_and_old_sequences_are_ignored(self):
         self.link.receive(self.socket, snapshot(2))
         self.assertFalse(self.link.receive(self.socket, snapshot(1)))

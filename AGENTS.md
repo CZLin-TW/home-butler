@@ -34,6 +34,7 @@ homebutler/
                      工具式管家在 tools.py 與 tool_prompt.py（見下方「LINE 管家」）
   api/               路由：Dashboard 的 /v2、HA 的 WebSocket、LINE webhook、監控回報
   jobs/              背景工作（排程、提醒、Notion、每日推播、告警、備份、設定同步）
+  frame/             電子相框：service.py 決定顯示什麼、何時算沒更新，poster.py 畫圖（見下方「電子相框」）
   dehumidifier/      除濕機隔離模組；modules.py 列出可選模組，核心不直接 import 它們
 main.py              進入點（Render 執行 uvicorn main:app）
 ```
@@ -139,6 +140,18 @@ main.py              進入點（Render 執行 uvicorn main:app）
 - **Google 推送**（2026-12-02）：每人的「待辦」日曆跟 Google 登記通知（`Accounts.keep_watching`，`calendar_watch` 工作每小時檢查，剩不到一天就換新的、停掉舊的；Google 不會自動續，一次最長一週）。Google 通知 `POST /v2/google/notify`（只說「有變動」，比對頻道與 token 雜湊後叫醒那個人的同步，不是我們的也回 200 免得 Google 一直重送）。不需要驗證網域，只要 HTTPS。
 - **定時對帳只當保險**：有登記通知的人每 10 分鐘（通知官方說不保證 100% 送達），登記失敗或還沒登記的人照舊每 60 秒；Notion 每 2 分鐘（Notion 不能推送，這就是它的主要方式；原本 5 分鐘，使用者同意改 2 分鐘）。
 - 刻意不做：訊息佇列或 Supabase Realtime 之類的外部服務（多一個依賴）；瀏覽器直接拿 HB 的金鑰。之後若要 Dashboard 真正推送，照「編輯區域」的作法發短效通行票、只傳「哪類變了」（SSE），畫面端不用改。
+
+## 電子相框（2026-12-25）
+
+13.3 吋電子墨水相框（BLOOMIN8，直放），每天 06:00、20:00（`DEFAULT_TIMES`，Dashboard 可改）顯示天氣。分工：HB 決定內容並畫圖，HA 是唯一碰相框的地方，
+相框自己定時醒來跟 HA 拿圖。協定、第一次接上的做法與硬體限制在 `homeassistant/README.md`「電子相框」。
+
+- **版面是使用者定案的**（`frame/poster.py`，白底）：中間永遠是今天、下面永遠是明天，早晚相同；兩次更新只是換較新的數據。改版面或配色先問。
+- **今天的溫度範圍要記住**：氣象署的預報隨時間拿掉已過的時段，晚上只剩今晚。還含早上那一段時記下範圍（`system_state` 的 `frame:today`），之後與新的取最低／最高；天氣與降雨機率一律用最新的。
+- **畫不出正確的就不畫**：抓不到預報、缺數字、天氣文字不認得時沒有版本，相框保留原畫面，記錄警告。不要改成猜一個圖示。
+- HA 每 10 分鐘問 `GET /v2/home-assistant/frame`（設定與圖的版本），版本變了才下載；版本由畫面上的數字算出，被要圖時才畫。
+- 相框睡著時連不到，所以設定改了要等它下次醒來才生效；關掉後畫面停在最後一張。
+- 「沒更新」：過了預定時間 1 小時還沒來，或來了 1 小時還沒回報顯示成功（`service.late`）；Dashboard 方塊變紅、`jobs/health.py` 發一次 LINE。電量低於 20% 也發一次，回到 30% 才算恢復（讀數會跳動）。
 
 ## 推上 `main` 會觸發哪些事
 

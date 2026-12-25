@@ -10,7 +10,7 @@ PROTOCOLS = (1, 2)
 MAX_BYTES = 131072
 # What this service offers; HA turns on what it supports in its hello.
 CAPABILITIES = ["observations", "climate_control", "ir_control", "environment", "hue_control", "computer_reports",
-                "theater_relay", "automation_log", "system_health"]
+                "theater_relay", "automation_log", "system_health", "frame"]
 
 
 class Observation(BaseModel):
@@ -161,6 +161,16 @@ class AutomationReport(BaseModel):
     runs: list[AutomationRun] = Field(max_length=50)
 
 
+class FrameReport(BaseModel):
+    """The e-ink picture frame that fetches its picture from HA (all empty until it first came by)."""
+    model_config = ConfigDict(extra="forbid")
+    battery: int | None = Field(default=None, strict=True, ge=0, le=100)
+    asked_at: float | None = Field(default=None, ge=0, le=253402214400, allow_inf_nan=False)    # last came for a picture
+    shown_at: float | None = Field(default=None, ge=0, le=253402214400, allow_inf_nan=False)    # last said it is on the screen
+    next_at: float | None = Field(default=None, ge=0, le=253402214400, allow_inf_nan=False)     # when it was told to come next
+    pending: bool = Field(default=False, strict=True)      # its last visit should have changed the screen and has not
+
+
 class Snapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["snapshot"]
@@ -177,6 +187,8 @@ class Snapshot(BaseModel):
     # Why HA's Supervisor calls the system unhealthy (its Repairs list); empty when healthy, absent from
     # an older HA. While unhealthy, HA keeps running but blocks every automatic update.
     unhealthy: Optional[list[Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]]] = Field(default=None, max_length=20)
+    # The e-ink frame; absent unless its address is configured in HA.
+    frame: Optional[FrameReport] = None
 
     @model_validator(mode="after")
     def unique_entities(self):

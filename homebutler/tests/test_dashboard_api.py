@@ -18,6 +18,10 @@ KEY = "k" * 40
 class FakeLink:
     def __init__(self):
         self.hue = []
+        self.frame = None
+
+    def frame_report(self):
+        return self.frame
 
     def state(self):
         return {"connected": True, "online": True, "received_at": 1.0, "age_seconds": 3.0, "stale_after_seconds": 90,

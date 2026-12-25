@@ -52,6 +52,14 @@ class WeatherTests(unittest.TestCase):
         self.assertEqual(len(self.calls), asked)                  # cached
         self.assertEqual(weather.summary("2026-11-30"), "❌ 無法取得天氣資料：最多只能查詢未來 7 天的天氣")
 
+    def test_the_day_says_whether_its_morning_is_still_in_the_forecast(self):
+        weather = self.make(lambda request: httpx.Response(200, json=FORECAST))
+        self.assertTrue(weather.summary_data("2026-10-21", "某鄉")["whole_day"])
+        evening = {"success": "true", "records": {"Locations": [{"LocationsName": "某縣", "Location": [{"LocationName": "某鄉", "WeatherElement": [
+            element("天氣現象", "Weather", [("2026-10-21T18:00:00", "晴")])]}]}]}}
+        weather = self.make(lambda request: httpx.Response(200, json=evening))
+        self.assertFalse(weather.summary_data("2026-10-21", "某鄉")["whole_day"])
+
     def test_failures_are_not_cached_and_time_is_bounded(self):
         weather = self.make(lambda request: httpx.Response(500, text="no"))
         self.assertIn("❌", weather.summary("today", "新竹縣"))

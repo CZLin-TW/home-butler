@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from homebutler.assistant.actions import Services
 from homebutler.domain import households
+from homebutler.frame import service as frame
 from homebutler.jobs.backup import Backup, restore
 from homebutler.jobs.daily import DailySummary
 from homebutler.jobs.health import Health
@@ -58,6 +59,10 @@ class FakeLink:
         self.up = True
         self.observations = []
         self.unhealthy = None
+        self.frame = None
+
+    def frame_report(self):
+        return self.frame
 
     def system_unhealthy(self):
         return self.unhealthy if self.up else None
@@ -223,6 +228,52 @@ class HealthTests(Base):
         self.clock.advance(minutes=31)
         health.run()
         self.assertTrue(all("不健康" not in text for _, text in self.push.sent))
+
+    def test_a_frame_that_did_not_update_for_an_hour_is_announced_and_its_recovery(self):
+        health = self.make()
+        now = self.clock().timestamp()
+        self.link.frame = {"battery": 90, "asked_at": None, "shown_at": None, "next_at": None, "pending": False}
+        health.run()                                                     # never came yet: not late
+        self.link.frame = {"battery": 90, "asked_at": now - 60, "shown_at": now, "next_at": now + 600, "pending": False}
+        health.run()
+        self.clock.advance(minutes=69)
+        health.run()
+        self.assertEqual(self.push.sent, [])
+        self.clock.advance(minutes=2)
+        self.link.up = False                                             # HA away: not judged
+        health.eink_frame()
+        self.assertEqual(self.push.sent, [])
+        self.link.up = True
+        health.eink_frame()
+        health.eink_frame()
+        self.assertEqual(len(self.push.sent), 1)
+        self.assertIn("🔴 電子相框沒有更新\n\n上次更新：10/21 12:00", self.push.sent[0][1])
+        now = self.clock().timestamp()
+        self.link.frame = {**self.link.frame, "shown_at": now, "next_at": now + 36000}
+        health.eink_frame()
+        self.assertIn("🟢 電子相框恢復更新", self.push.sent[-1][1])
+
+    def test_a_frame_that_came_but_never_showed_the_picture_is_late_too_unless_turned_off(self):
+        health = self.make()
+        now = self.clock().timestamp()
+        self.link.frame = {"battery": 90, "asked_at": now - 3700, "shown_at": None, "next_at": now + 36000, "pending": True}
+        with self.store.transaction() as s:
+            frame.save_settings(s, False, ["06:00"])
+        health.eink_frame()
+        self.assertEqual(self.push.sent, [])
+        with self.store.transaction() as s:
+            frame.save_settings(s, True, ["06:00"])
+        health.eink_frame()
+        self.assertIn("上次更新：從未", self.push.sent[0][1])
+
+    def test_a_low_frame_battery_is_announced_once_though_the_reading_wavers(self):
+        health = self.make()
+        for battery, sent in ((25, 0), (19, 1), (21, 1), (18, 1), (None, 1), (95, 2), (92, 2)):
+            self.link.frame = {"battery": battery, "asked_at": None, "shown_at": None, "next_at": None, "pending": False}
+            health.eink_frame()
+            self.assertEqual(len(self.push.sent), sent, battery)
+        self.assertIn("電量剩 19%", self.push.sent[0][1])
+        self.assertIn("電量恢復（95%）", self.push.sent[1][1])
 
     def watchdog(self, **service):
         with self.store.transaction() as s:
