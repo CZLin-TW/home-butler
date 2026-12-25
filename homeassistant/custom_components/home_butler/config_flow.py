@@ -10,7 +10,7 @@ from .const import CONF_EXPORT, CONF_KEY, CONF_SOURCES, CONF_THEATER_ENTRY, CONF
 from .observations import current_entity_ids, select_sources
 from .transport import AuthError, LinkError, normalize_url, validate_connection
 from .climates import select_climates
-from . import computers
+from . import computers, frame
 from .ir_buttons import select_buttons
 from .environment import select_environment, current_mapping
 from .hue import group_options, select_groups
@@ -108,6 +108,7 @@ class HomeButlerOptionsFlow(config_entries.OptionsFlow):
                                                                CONF_THEATER_ENTRY: theater_entry,
                                                                "automation_log": bool(user_input.get("automation_log", entry.options.get("automation_log", False))),
                                                                "computers": computers.parse(user_input.get("computers", computers.unparse(entry.options.get("computers", [])))),
+                                                               "frame": frame.parse_address(user_input.get("frame", "")),
                                                                CONF_THEATER_URL: theater_url, CONF_THEATER_KEY: theater_key if theater_url else ""})
             except ValueError:
                 errors["base"] = "invalid_input"
@@ -137,4 +138,6 @@ class HomeButlerOptionsFlow(config_entries.OptionsFlow):
             vol.Optional("automation_log", default=bool(entry.options.get("automation_log", False))): bool,
             vol.Optional("computers", default=computers.unparse(entry.options.get("computers", []))):
                 selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            # Suggested, not a default: a default would come back when the address is cleared.
+            vol.Optional("frame", description={"suggested_value": entry.options.get("frame", "")}): str,
         }), errors=errors)

@@ -52,7 +52,7 @@ async def validate_connection(session, url, key):
 
 
 class OutboundLink:
-    def __init__(self, session, url, key, snapshot, climates=None, commands=None, ir_buttons=None, ir_commands=None, environment=None, hue_commands=None, theater_commands=None, automations=None, computers=None, system_health=None,
+    def __init__(self, session, url, key, snapshot, climates=None, commands=None, ir_buttons=None, ir_commands=None, environment=None, hue_commands=None, theater_commands=None, automations=None, computers=None, system_health=None, frame=None,
                  path="/api/home-assistant", protocol=PROTOCOL, place=None):
         self.session = session
         self.url = normalize_url(url).replace("https://", "wss://", 1) + path + "/ws"
@@ -78,6 +78,9 @@ class OutboundLink:
         # Supervisor's unhealthy reasons (system_health.py); sent only to a backend that accepts them.
         self.system_health = system_health
         self._health_enabled = False
+        # How the e-ink frame's last visit went (frame.py); sent only to a backend that accepts it.
+        self.frame = frame
+        self._frame_enabled = False
         # Optional display-only report; sent only to a backend that says it accepts it,
         # because an older one rejects unknown snapshot fields and would drop the link.
         self.automations = automations
@@ -151,6 +154,8 @@ class OutboundLink:
                     frame["computers"] = self.computers()
                 if self._health_enabled:
                     frame["unhealthy"] = self.system_health()
+                if self._frame_enabled:
+                    frame["frame"] = self.frame()
                 if len(json.dumps(frame).encode("utf-8")) > 131072:
                     raise LinkError("Snapshot too large")
                 await ws.send_json(frame)
@@ -190,6 +195,7 @@ class OutboundLink:
                     self._automations_enabled = self.automations is not None and "automation_log" in hello.get("capabilities", [])
                     self._computers_enabled = self.computers is not None and "computer_reports" in hello.get("capabilities", [])
                     self._health_enabled = self.system_health is not None and "system_health" in hello.get("capabilities", [])
+                    self._frame_enabled = self.frame is not None and "frame" in hello.get("capabilities", [])
                     self.connected = True
                     if failed:
                         _LOGGER.info("HomeButler local link recovered")
@@ -227,6 +233,8 @@ class OutboundLink:
                             frame["computers"] = self.computers()
                         if self._health_enabled:
                             frame["unhealthy"] = self.system_health()
+                        if self._frame_enabled:
+                            frame["frame"] = self.frame()
                         if len(json.dumps(frame).encode("utf-8")) > 131072:
                             raise LinkError("Snapshot too large")
                         await ws.send_json(frame)

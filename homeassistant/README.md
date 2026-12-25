@@ -170,3 +170,32 @@ HA 的管理程式（Supervisor）判定系統「不健康」時，HA 會在「�
 ## 區網電腦的監控（`home_butler` 1.11.0，2026-10-27）
 
 選項「要轉給 HomeButler 的區網電腦」一行一台：`名稱=http://<位址>:<埠>/metrics`（只收私有位址）。整合每 60 秒讀一次，附在快照的 `computers` 裡轉給 HB；HB 依名稱記錄，第一次收到時接手同位址的舊卡片，歷史延續。讀不到只記一次警告；超過 5 分鐘沒有新樣本就不再轉送，卡片會變灰。對方是 `agent/mac_metrics_server.py`，只回答 HA 的位址。
+
+## 電子相框（`home_butler` 1.14.0，2026-12-25，選配）
+
+BLOOMIN8 13.3 吋彩色電子墨水相框（直放）。HB 畫圖、決定更新時間；這個整合先把圖抓好放在記憶體，相框自己定時醒來跟 HA 拿。HB 不知道相框在哪，相框也不連外網。
+
+- **選項**「電子相框的區網位址」：在路由器綁定固定位址後填入，留空就是沒有。相框沒有任何驗證方式，所以只回答這個位址，其他來源一律 404。
+- **每 10 分鐘問一次 HB**（`GET /v2/home-assistant/frame`）：設定與今天那張圖的版本；版本變了才下載。讀不到只記一次警告，沿用上次的設定（存在 HA，重啟不會不見）與圖；圖不存檔，重啟後馬上重抓。
+- **相框來拿時**：有今天的圖就給，沒有（或已關閉）就回 204、相框保留原畫面。不論哪一種都告訴它下一次何時來。
+- 上次來、上次顯示成功、下次何時來、電量，附在快照的 `frame` 轉給 HB；後端沒有 `frame` 能力時不送。
+
+### 相框的協定與限制（韌體 1.8.46 實測）
+
+- 醒來後 `GET <upstream_url>/eink_pull?device_id&pull_id&cron_time&battery`。一律回 HTTP 200 的 JSON：有圖 `{"status":200,"type":"SHOW","data":{"next_cron_time":"…Z","image_url":"…"}}`，沒圖 `{"status":204,"data":{"next_cron_time":"…Z"}}`。顯示完成後再 `GET <upstream_url>/eink_signal?pull_id&success=1`，約在下載後 20～30 秒。
+- **`next_cron_time` 不能是空的**（它會從此不再來），也不能是過去的時間（會一直重來）。時間誤差約 ±30 秒，可能提早，所以「下一次」從 10 分鐘後算起。
+- **`image_url` 的檔名每次都要不同**，重複的檔名會顯示它自己存著的舊圖。結尾要是 `_P.jpg`（直放）。
+- 圖是 1200×1600 的 baseline JPEG。1.3 MB 失敗、0.87 MB 成功，這裡上限設 1 MB（目前的版面約 150～180 KB）。回應要有 Content-Length，不能壓縮或轉址。
+- 拿不到圖時它會自己一直重試，伺服器恢復就馬上來拿。電量讀數會上下跳幾 %。
+- 相框的本地 API 沒有驗證，不要讓它對外網開放。
+
+### 第一次接上
+
+HA 裝好、選項填好後，用手機 App 叫醒相框，在它醒著的一兩分鐘內從同一個網路執行（`cron_time` 是 UTC，填幾分鐘後；過去的時間會讓它一直重來）：
+
+```sh
+curl -X PUT http://<相框位址>/upstream/pull_settings -H 'Content-Type: application/json' \
+  -d '{"upstream_on": true, "upstream_url": "http://<HA 位址>/api/home_butler/frame", "token": "", "cron_time": "<YYYY-MM-DDTHH:MM:SSZ>"}'
+```
+
+`GET` 同一個路徑可以讀回設定。之後的時間都由 HA 告訴它，HA 換位址時才要重做。停用時把 `upstream_on` 設成 `false`。

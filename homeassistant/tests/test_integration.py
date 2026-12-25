@@ -103,3 +103,33 @@ async def test_options_can_stop_sharing(hass):
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"export_entities": []})
     assert result["type"] == "create_entry"
     assert entry.options["sources"] == []
+
+
+async def test_the_frame_address_is_checked_and_can_be_cleared(hass):
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "https://example.invalid", "api_key": "x" * 40, "sources": []},
+                            options={"frame": "192.168.1.20"})
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"frame": "8.8.8.8"})
+    assert result["errors"]["base"] == "invalid_input"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] == "create_entry" and entry.options["frame"] == ""
+
+
+async def test_the_frame_is_answered_only_while_the_integration_is_loaded(hass):
+    from homeassistant.setup import async_setup_component
+    from custom_components.home_butler import frame
+    assert await async_setup_component(hass, "http", {})
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "https://example.invalid", "api_key": "x" * 40, "sources": []},
+                            options={"frame": "192.168.1.20"})
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.home_butler.validate_connection", new=AsyncMock(return_value=("/v2/home-assistant", 2))),
+        patch("custom_components.home_butler.OutboundLink.run", new=AsyncMock()),
+        patch("custom_components.home_butler.frame.Frame.run", new=AsyncMock()),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert hass.data[frame.HOLDER].address == "192.168.1.20"
+        assert hass.data[frame.HOLDER].url == "https://example.invalid/v2/home-assistant"
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert hass.data[frame.HOLDER] is None

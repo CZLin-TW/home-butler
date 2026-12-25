@@ -43,7 +43,8 @@
           "theater_key": "舊版劇院直連金鑰",
           "theater_entry": "本地 Theater Agent 整合（建議）",
           "automation_log": "分享自動化清單與最近的執行記錄（唯讀）",
-          "computers": "要轉給 HomeButler 的區網電腦（一行一台：`名稱=http://<位址>:<埠>/metrics`）"
+          "computers": "要轉給 HomeButler 的區網電腦（一行一台：`名稱=http://<位址>:<埠>/metrics`）",
+          "frame": "電子相框的區網位址（沒有就留空）"
         }
       }
     },

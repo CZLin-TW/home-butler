@@ -4,6 +4,8 @@ import asyncio
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_KEY, CONF_SOURCES, CONF_THEATER_ENTRY, CONF_THEATER_KEY, CONF_THEATER_URL, CONF_URL, DOMAIN
 from .observations import snapshot
@@ -15,6 +17,7 @@ from .hue import HueCommands
 from .theater import LocalTheaterRelay, TheaterRelay
 from .automations import AutomationLog
 from .computers import ComputerReader
+from . import frame as eink
 from . import system_health
 from .placement import placer
 
@@ -44,6 +47,11 @@ async def async_setup_entry(hass, entry):
     automation_log = AutomationLog(hass) if entry.options.get("automation_log") else None
     machines = entry.options.get("computers", [])
     reader = ComputerReader(session, machines, lambda: link.notify()) if machines else None
+    frame = None
+    if address := entry.options.get("frame", ""):
+        store = Store(hass, 1, eink.HOLDER)
+        frame = eink.Frame(session, entry.data[CONF_URL] + path, entry.data[CONF_KEY], address, lambda: link.notify(),
+                           await store.async_load(), store.async_save, dt_util.now)
     link = OutboundLink(session, entry.data[CONF_URL], entry.data[CONF_KEY], lambda: snapshot(hass, sources),
                         climates=(lambda: climate_snapshot(hass, climates)) if climates else None,
                         commands=ClimateCommands(hass, climates) if climates or buttons else None,
@@ -55,6 +63,7 @@ async def async_setup_entry(hass, entry):
                         automations=automation_log.snapshot if automation_log else None,
                         computers=reader.snapshot if reader else None,
                         system_health=lambda: system_health.unhealthy(hass),
+                        frame=frame.snapshot if frame else None,
                         path=path, protocol=protocol, place=placer(hass))
 
     @callback
@@ -93,6 +102,15 @@ async def async_setup_entry(hass, entry):
             reading.cancel()
 
         entry.async_on_unload(stop_reading)
+    if frame:
+        eink.register(hass, frame)
+        fetching = hass.async_create_background_task(frame.run(), "HomeButler frame picture")
+
+        def stop_frame() -> None:
+            fetching.cancel()           # None, as above
+            eink.unregister(hass)
+
+        entry.async_on_unload(stop_frame)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = (link, task)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     return True
