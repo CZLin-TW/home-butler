@@ -58,7 +58,6 @@ def page(request: Request, household_id: int) -> dict:
     buttons = {b["id"]: b for b in state["ir_buttons"]}
     live = devices.sensor_values(state)
     with app.state.store.transaction() as s:
-        settings = devices.settings_by_name(s)
         default = _default(s, request)
         floors = {h.ha_floor_id: h.id for h in s.scalars(select(Household).where(Household.ha_floor_id.is_not(None)))}
         presence = [o for o in state["observations"] if floors.get(o.get("floor_id"), default) == household_id]
@@ -68,8 +67,8 @@ def page(request: Request, household_id: int) -> dict:
                 "buttons": [{"label": e.label, "available": bool(buttons.get(e.ha_id, {}).get("available"))}
                             for e in devices.ordered_buttons(es, state)]}
                for d, es in _devices(s, "ir", household_id)]
-        sensors = [{"name": d.name, "location": d.area, "available": bool(live.get(d.name)),
-                    **devices.adjusted(live.get(d.name, {}), settings.get(d.name))} for d, _ in _devices(s, "sensor", household_id)]
+        sensors = [{"name": d.name, "location": d.area, "available": bool(live.get(d.name)), **live.get(d.name, {})}
+                   for d, _ in _devices(s, "sensor", household_id)]
         area_states = areas.views(s, state, household_id)
         machines = [{"id": c.id, "hostname": c.hostname, "ip": c.ip, "cpu_model": c.cpu_model, "gpu_model": c.gpu_model,
                      "online": computers.online(c, now), "last_heartbeat_at": c.last_heartbeat_at, "current": c.current}

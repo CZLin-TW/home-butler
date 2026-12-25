@@ -114,17 +114,6 @@ def apply_remotes(session: Session, rows: list[dict], default_household: str) ->
     return problems
 
 
-def _offset(value, name, number, problems):
-    if value in (None, ""):
-        return 0.0
-    try:
-        found = float(value)
-    except (TypeError, ValueError):
-        problems.append(f"第 {number} 列（{name}）的補償值不是數字，當作 0")
-        return 0.0
-    return found if abs(found) <= 20 else 0.0
-
-
 def apply_device_settings(session: Session, rows: list[dict], default_household: str) -> list[str]:
     """Settings only. The Auth column (a device credential) and the 最後… columns (old state) are never read."""
     problems, seen = [], set()
@@ -145,8 +134,6 @@ def apply_device_settings(session: Session, rows: list[dict], default_household:
         setting.enabled = row.get("狀態", "啟用") != "停用"
         setting.external_id = row.get("Device ID", "")
         setting.brand = row.get("品牌", "")
-        setting.temperature_offset = _offset(row.get("溫度補償"), name, number, problems)
-        setting.humidity_offset = _offset(row.get("濕度補償"), name, number, problems)
         setting.auto_off_hours_text = row.get("自動關機小時數", "")[:40]
         setting.auto_off_hold_text = row.get("自動關機暫緩時段", "")[:40]
         setting.removed_at = None

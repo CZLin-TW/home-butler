@@ -17,7 +17,7 @@ class FakeSheets:
             REMOTES: [{"名稱": "平板一", "密碼": "1234", "啟用": "TRUE"}],
             DEVICES: [{"名稱": "冷氣一", "類型": "空調", "位置": "一", "狀態": "啟用", "自動關機小時數": "1", "自動關機暫緩時段": "07:00-07:00",
                        "最後電源": "on", "Auth": "secret-token"},
-                      {"名稱": "感測一", "類型": "感應器", "溫度補償": "-0.5", "濕度補償": "abc"}],
+                      {"名稱": "感測一", "類型": "感應器"}],
         }
     def modified_time(self): return self.modified
     def read(self, tabs):
@@ -83,13 +83,12 @@ class ConfigSyncTests(StoreTest):
         self.assertIn("CZ", self.members())
 
     def test_device_settings_never_copy_credentials_or_old_state(self):
-        result = self.sync.run()
-        self.assertEqual(len(result.problems[DEVICES]), 1)            # the humidity offset that is not a number
+        self.sync.run()
         with self.store.transaction() as session:
             rows = {s.name: s for s in session.query(DeviceSetting)}
             self.assertEqual((rows["冷氣一"].kind, rows["冷氣一"].auto_off_hours_text, rows["冷氣一"].auto_off_hold_text),
                              ("ac", "1", "07:00-07:00"))
-            self.assertEqual((rows["感測一"].temperature_offset, rows["感測一"].humidity_offset), (-0.5, 0.0))
+            self.assertEqual(rows["感測一"].kind, "sensor")
             values = [str(v) for s in rows.values() for v in vars(s).values()]
         self.assertFalse(any("secret-token" in v for v in values))
 

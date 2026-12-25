@@ -386,8 +386,6 @@ class DeviceSetting(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     external_id: Mapped[str] = mapped_column(String(80), default="")
     brand: Mapped[str] = mapped_column(String(32), default="")
-    temperature_offset: Mapped[float] = mapped_column(default=0.0)
-    humidity_offset: Mapped[float] = mapped_column(default=0.0)
     auto_off_hours_text: Mapped[str] = mapped_column(String(40), default="")
     auto_off_hold_text: Mapped[str] = mapped_column(String(40), default="")
     removed_at: Mapped[datetime | None] = mapped_column()

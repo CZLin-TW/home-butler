@@ -32,7 +32,7 @@
     "step": {
       "init": {
         "title": "Shared sensors and ACs",
-        "description": "Map each exact HB sensor name to temperature (°C), humidity (%), co2 (ppm) or light_level (1–20). Values should not include HB calibration. Only selected native Hue areas and their scenes/effects are shared.",
+        "description": "Map each exact HB sensor name to temperature (°C), humidity (%), co2 (ppm) or light_level (1–20). Only selected native Hue areas and their scenes/effects are shared.",
         "data": {
           "export_entities": "Sensors to share",
           "climate_entities": "Native ACs HomeButler may control",

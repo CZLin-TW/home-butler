@@ -237,11 +237,10 @@ def query_sensor(turn: Turn, d: dict):
         name, error = resolve(s, "sensor", d.get("device_name"), "感應器")
         if error:
             return error
-        setting = devices.settings_by_name(s).get(name)
     state = turn.services.link.state()
     if not state["online"]:
         return f"❌ 讀取 {name} 失敗：Home Assistant 目前沒有連線"
-    values = devices.adjusted(devices.sensor_values(state).get(name, {}), setting)
+    values = devices.sensor_values(state).get(name, {})
     if not values:
         return f"❌ 讀取 {name} 失敗：目前沒有讀數"
     return f"🌡️ {name}:溫度 {values.get('temperature', 'N/A')}°C，濕度 {values.get('humidity', 'N/A')}%"

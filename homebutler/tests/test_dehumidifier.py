@@ -177,8 +177,8 @@ class ServiceTests(StoreTest):
         self.service = Dehumidifiers(self.store, self.link, self.unit, lg_client, {"G1": "secret"}, ZONE, clock=self.clock)
         with self.store.transaction() as s:
             s.add(DeviceSetting(name="除濕一", kind="dehumidifier", location="房間一", external_id="G1", brand="Panasonic"))
-            s.add(DeviceSetting(name="感測一", kind="sensor", location="房間一", humidity_offset=1.0))
-        self.link.humidity["感測一"] = 52.0
+            s.add(DeviceSetting(name="感測一", kind="sensor", location="房間一"))
+        self.link.humidity["感測一"] = 53.0
 
     def row(self):
         with self.store.transaction() as s:
@@ -192,7 +192,7 @@ class ServiceTests(StoreTest):
             self.service.check()
 
     def test_switching_on_decides_at_once_and_picks_the_room_sensor(self):
-        self.link.humidity["感測一"] = 60.0      # 61 with the offset
+        self.link.humidity["感測一"] = 61.0
         view = self.service.set_rule("除濕一", True, threshold=60, duration_min=30)
         self.assertEqual(view["rule"]["sensor_name"], "感測一")
         self.assertEqual(view["rule"]["last_event"], "toggled_immediate_on")
@@ -203,17 +203,17 @@ class ServiceTests(StoreTest):
     def test_hysteresis_over_checks_then_off(self):
         self.service.set_rule("除濕一", True, threshold=60, duration_min=30)
         self.assertFalse(self.unit.on)                    # 53 < 60: already off
-        self.link.humidity["感測一"] = 61.0          # 62
+        self.link.humidity["感測一"] = 62.0
         self.every(5, 6)
         self.assertFalse(self.unit.on)
         self.assertEqual(self.row().phase, "armed_above")
         self.every(5, 1)
         self.assertTrue(self.unit.on)
         self.assertEqual(self.row().last_event, "triggered_on")
-        self.link.humidity["感測一"] = 59.5          # 60.5, in the band
+        self.link.humidity["感測一"] = 60.5          # in the band
         self.every(5, 10)
         self.assertTrue(self.unit.on)
-        self.link.humidity["感測一"] = 58.0          # 59
+        self.link.humidity["感測一"] = 59.0
         self.every(5, 7)
         self.assertFalse(self.unit.on)
         self.assertEqual(self.row().last_event, "triggered_off")
@@ -270,7 +270,7 @@ class ServiceTests(StoreTest):
     def test_a_new_fixed_target_restarts_the_wait(self):
         self.link.humidity["感測一"] = None          # silent while switching on: no immediate decision
         self.service.set_rule("除濕一", True, threshold=55, duration_min=60)
-        self.link.humidity["感測一"] = 56.0          # 57 ≥ 55+2
+        self.link.humidity["感測一"] = 57.0          # 57 ≥ 55+2
         self.every(5, 1)
         self.assertEqual((self.row().phase, self.row().applied_threshold), ("armed_above", 55))
         self.service.set_rule("除濕一", True, threshold=60)
@@ -280,7 +280,7 @@ class ServiceTests(StoreTest):
 
     def test_dew_point_mode_follows_the_room_temperature_and_the_night(self):
         self.link.temperature["感測一"] = 27.0
-        self.link.humidity["感測一"] = 58.0          # 59 at 27°C: above 18°C's 57.9
+        self.link.humidity["感測一"] = 59.0          # 59 at 27°C: above 18°C's 57.9
         view = self.service.set_rule("除濕一", True, threshold_source="dewpoint", duration_min=10)
         rule = view["rule"]
         self.assertEqual(rule["last_event"], "toggled_immediate_on")
@@ -291,10 +291,10 @@ class ServiceTests(StoreTest):
         self.assertEqual(self.row().applied_threshold, 50)
         # Cooler room, same air: the humidity reads higher, and so does the target; nothing changes.
         self.link.temperature["感測一"] = 26.0
-        self.link.humidity["感測一"] = 61.0          # 62 at 26°C; 18°C means 61.4 there, so the day's 60 % ceiling sets it
+        self.link.humidity["感測一"] = 62.0          # 62 at 26°C; 18°C means 61.4 there, so the day's 60 % ceiling sets it
         self.every(5, 4)
         self.assertTrue(self.unit.on)
-        self.link.humidity["感測一"] = 57.0          # 58 ≤ 60−1
+        self.link.humidity["感測一"] = 58.0          # 58 ≤ 60−1
         self.every(5, 3)
         self.assertFalse(self.unit.on)
         self.assertEqual(self.row().last_event, "triggered_off")
@@ -304,7 +304,7 @@ class ServiceTests(StoreTest):
         self.assertEqual((view["rule"]["basis"], view["rule"]["effective_threshold"], view["rule"]["dew_in_effect"]), ("cap", 65.0, 19))
         # No temperature: only the ceiling, and it keeps running rather than counting the sensor as silent.
         self.link.temperature["感測一"] = None
-        self.link.humidity["感測一"] = 66.0          # 67 ≥ 65+2
+        self.link.humidity["感測一"] = 67.0          # 67 ≥ 65+2
         self.every(5, 3)
         self.assertTrue(self.unit.on)
         self.assertTrue(self.service.views()[0]["rule"]["no_temperature"])

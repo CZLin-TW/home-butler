@@ -68,7 +68,7 @@ class ApiTests(StoreTest):
             dad = Member(household_id=home.id, name="爸", line_user_id="U1", active=True)
             s.add_all([dad, Remote(household_id=home.id, name="牆上", password_hash=hash_password("1234"))])
             ac, sensor = Device(kind="ac", name="冷氣一", household_id=home.id), Device(kind="sensor", name="感測一", household_id=home.id, area="房間一")
-            s.add_all([ac, sensor, DeviceSetting(name="感測一", kind="sensor", location="試算表的位置", humidity_offset=2.0)])
+            s.add_all([ac, sensor, DeviceSetting(name="感測一", kind="sensor", location="試算表的位置")])
             s.flush()
             s.add_all([DeviceEntity(device_id=ac.id, ha_id="c1", entity_id="climate.one", role="climate"),
                        DeviceEntity(device_id=sensor.id, ha_id="h1", entity_id="sensor.h", role="humidity"),
@@ -121,7 +121,7 @@ class ApiTests(StoreTest):
     def test_devices_page_history_and_commands(self):
         page = self.client.get("/v2/devices", headers=self.headers(str(self.remote_id), "remote")).json()
         self.assertEqual((page["acs"][0]["name"], page["acs"][0]["power"]), ("冷氣一", "off"))
-        self.assertEqual(page["sensors"], [{"name": "感測一", "location": "房間一", "available": True, "humidity": 52.0}])
+        self.assertEqual(page["sensors"], [{"name": "感測一", "location": "房間一", "available": True, "humidity": 50.0}])
         self.assertEqual(page["home_assistant"]["age_seconds"], 3.0)
         self.assertIn("dehumidifier", page["options"]["schedule_targets"])
         self.assertEqual(page["dehumidifiers"], [])

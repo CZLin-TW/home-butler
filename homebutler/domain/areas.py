@@ -3,7 +3,6 @@ them out with one group per area. Like the device list this is a mirror: which a
 called and which kinds each one has follow HA, judged only while HA is online and says (an older
 integration does not). `ha_id` identifies an area, so renaming it keeps its history.
 
-The spreadsheet's sensor offsets are not applied here: an area's value is its group's.
 """
 from __future__ import annotations
 

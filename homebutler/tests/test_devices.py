@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from homebutler.domain import devices, households
 from homebutler.integrations.ha.link import Link
 from homebutler.integrations.ha.messages import Snapshot
-from homebutler.store.models import AcReading, Device, DeviceEntity, DeviceSetting, SensorReading
+from homebutler.store.models import AcReading, Device, DeviceEntity, SensorReading
 from homebutler.tests.helpers import StoreTest
 
 
@@ -100,16 +100,15 @@ class RegistryTests(StoreTest):
             self.assertTrue(devices.sync_registry(s, link.state(), "A")["skipped"])
             self.assertEqual(s.query(Device).filter(Device.removed_at.is_not(None)).count(), 0)
 
-    def test_history_samples_use_offsets_and_skip_uncertain_or_unknown(self):
+    def test_history_samples_skip_uncertain_or_unknown(self):
         link, _ = link_with()
         with self.store.transaction() as s:
             devices.sync_registry(s, link.state(), "A")
-            s.add(DeviceSetting(name="感測一", kind="sensor", temperature_offset=-0.5, humidity_offset=3))
         link.uncertain.add(hid(3))
         with self.store.transaction() as s:
             self.assertEqual(devices.sample(s, link.state(), datetime(2026, 10, 21, tzinfo=timezone.utc)), {"sensors": 1, "acs": 1, "areas": 0})
             reading = s.query(SensorReading).one()
-            self.assertEqual((reading.temperature, reading.humidity), (27.5, 100.0))      # offset, and clamped
+            self.assertEqual((reading.temperature, reading.humidity), (28.0, 99.0))
             self.assertEqual(s.query(AcReading).one().power, "on")                       # 冷氣二 is uncertain: skipped
 
 

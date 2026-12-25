@@ -2,8 +2,8 @@
 
 The dehumidifiers themselves come from the 智能居家 tab (kind 除濕機, enabled): name, location, brand and
 the cloud's device id. A Panasonic unit also needs its device credential, which lives in the environment
-(PANASONIC_DEVICE_AUTH), never in the spreadsheet. Room humidity comes from Home Assistant, with the
-sensor's offset applied; while HA is away the sensor counts as silent.
+(PANASONIC_DEVICE_AUTH), never in the spreadsheet. Room humidity comes from Home Assistant;
+while HA is away the sensor counts as silent.
 
 Everything that changes a dehumidifier (the 5-minute check, a person's command, a rule change) runs one
 at a time under one lock, and no database transaction stays open while a cloud call is under way.
@@ -93,14 +93,14 @@ class Dehumidifiers:
         return row
 
     def sensors(self) -> dict[str, dict]:
-        """Enabled sensors from the tab: {name: {"location", "enabled", "humidity", "temperature"}}, readings from HA (offset applied)."""
+        """Enabled sensors from the tab: {name: {"location", "enabled", "humidity", "temperature"}}, readings from HA."""
         state = self.link.state()
         live = devices.sensor_values(state)
         with self.store.transaction() as session:
             found = list(session.scalars(select(DeviceSetting).where(DeviceSetting.kind == "sensor", DeviceSetting.removed_at.is_(None))))
             out = {}
             for setting in found:
-                values = devices.adjusted(live.get(setting.name, {}), setting) if state["online"] else {}
+                values = live.get(setting.name, {}) if state["online"] else {}
                 out[setting.name] = {"location": setting.location, "enabled": setting.enabled,
                                      "humidity": values.get("humidity"), "temperature": values.get("temperature")}
             return out

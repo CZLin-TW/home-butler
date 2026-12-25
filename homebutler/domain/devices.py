@@ -5,7 +5,7 @@ sharing it (only judged while HA is online, so a disconnect never removes anythi
 the one linked to its HA floor, else the default. Values are HA's: an AC's state is its last command,
 not a reading of the unit (IR has no feedback), and while HA is away everything is unknown.
 
-The hand-edited 智能居家 tab only adds settings by name (sensor offsets, auto-off); it never decides what
+The hand-edited 智能居家 tab only adds settings by name (auto-off); it never decides what
 exists, where it is or how it is controlled. Areas and their own state come along (domain/areas.py).
 """
 from __future__ import annotations
@@ -141,17 +141,6 @@ def settings_by_name(session: Session) -> dict[str, DeviceSetting]:
     return {s.name: s for s in session.scalars(select(DeviceSetting).where(DeviceSetting.removed_at.is_(None)))}
 
 
-def adjusted(values: dict, setting: DeviceSetting | None) -> dict:
-    """Apply a sensor's offsets (from the 智能居家 tab) to HA's raw readings, once."""
-    out = dict(values)
-    if setting is not None:
-        if out.get("temperature") is not None:
-            out["temperature"] = round(out["temperature"] + setting.temperature_offset, 2)
-        if out.get("humidity") is not None:
-            out["humidity"] = min(100.0, max(0.0, round(out["humidity"] + setting.humidity_offset, 2)))
-    return out
-
-
 def sensor_values(state: dict) -> dict[str, dict]:
     """{sensor name: {kind: value}} for what is available now."""
     found = defaultdict(dict)
@@ -178,14 +167,12 @@ def sample(session: Session, state: dict, at: datetime) -> dict:
     """One history sample of every sensor, AC and area that has a known value now."""
     if not state["online"]:
         return {"sensors": 0, "acs": 0, "areas": 0}
-    settings = settings_by_name(session)
     devices = {(d.kind, d.name): d for d in session.scalars(select(Device).where(Device.removed_at.is_(None)))}
     sensors = acs = 0
     for name, values in sensor_values(state).items():
         device = devices.get(("sensor", name))
         if device is None:
             continue
-        values = adjusted(values, settings.get(name))
         session.add(SensorReading(device_id=device.id, t=at, temperature=values.get("temperature"),
                                   humidity=values.get("humidity"), co2=values.get("co2"), light_level=values.get("light_level")))
         sensors += 1
