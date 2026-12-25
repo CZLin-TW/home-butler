@@ -27,11 +27,11 @@ def test_only_a_home_address_is_accepted():
 
 
 def test_the_next_visit_is_never_the_one_it_came_for():
-    times = ["06:00", "20:00"]
+    times = ["06:00", "18:00"]
     assert eink.next_visit(times, at(5, 0)) == at(6)
-    assert eink.next_visit(times, at(5, 59)) == at(20)          # a little early is still the 06:00 visit
-    assert eink.next_visit(times, at(6, 1)) == at(20)
-    assert eink.next_visit(times, at(20, 1)) == at(6, day=11)
+    assert eink.next_visit(times, at(5, 59)) == at(18)          # a little early is still the 06:00 visit
+    assert eink.next_visit(times, at(6, 1)) == at(18)
+    assert eink.next_visit(times, at(18, 1)) == at(6, day=11)
     assert eink.next_visit(["00:05"], at(23, 58)) == at(0, 5, day=12)
 
 
@@ -65,7 +65,7 @@ class Session:
         return answer
 
 
-def told(version=VERSION, enabled=True, times=("06:00", "20:00")):
+def told(version=VERSION, enabled=True, times=("06:00", "18:00")):
     return Answer(200, {"enabled": enabled, "times": list(times), "version": version, "reason": ""})
 
 
@@ -109,18 +109,18 @@ async def test_a_visit_shows_the_picture_and_is_done_when_the_frame_says_so():
     await frame.read_once()
     first = await frame.pull("91", "http://192.168.1.2")
     assert (first["status"], first["type"]) == (200, "SHOW")
-    assert first["data"]["next_cron_time"] == "2026-01-10T12:00:00Z"
+    assert first["data"]["next_cron_time"] == "2026-01-10T10:00:00Z"
     assert first["data"]["image_url"].startswith("http://192.168.1.2/api/home_butler/frame/image/")
     assert first["data"]["image_url"].endswith("_P.jpg")
     assert frame.snapshot() == {"battery": 91, "asked_at": int(now[0].timestamp()), "shown_at": None,
-                                "next_at": int(at(20).timestamp()), "pending": True}
+                                "next_at": int(at(18).timestamp()), "pending": True}
     await frame.shown(False)
     assert frame.snapshot()["pending"] is True
     now[0] = at(6)
     await frame.shown(True)
     assert (frame.snapshot()["shown_at"], frame.snapshot()["pending"]) == (int(at(6).timestamp()), False)
     assert len(notified) == 2
-    now[0] = at(20)
+    now[0] = at(18)
     again = await frame.pull("x", "http://192.168.1.2")
     assert again["data"]["image_url"] != first["data"]["image_url"]     # a repeated name would show the old file
     assert frame.snapshot()["battery"] == 91
@@ -137,7 +137,7 @@ async def test_without_a_picture_for_today_the_frame_keeps_the_one_it_has():
     await frame.read_once()
     now[0] = at(6, day=11)
     old = await frame.pull("90", "http://h")                            # yesterday's picture is not shown
-    assert old == {"status": 204, "message": "Nothing to show", "data": {"next_cron_time": "2026-01-11T12:00:00Z"}}
+    assert old == {"status": 204, "message": "Nothing to show", "data": {"next_cron_time": "2026-01-11T10:00:00Z"}}
     session.answers = [told("20260111-0123456789ab", enabled=False), Answer(200, JPEG)]
     await frame.read_once()
     off = await frame.pull("90", "http://h")                            # switched off: still told when to come back

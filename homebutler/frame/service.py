@@ -17,7 +17,7 @@ from homebutler.frame import poster
 
 log = logging.getLogger("homebutler.frame")
 SETTINGS, TODAY = "frame:settings", "frame:today"
-DEFAULT_TIMES = ("06:00", "20:00")
+DEFAULT_TIMES = ("06:00", "18:00")          # half an hour after the agency's 05:30 and 17:30 forecasts
 LATE = timedelta(hours=1)
 
 

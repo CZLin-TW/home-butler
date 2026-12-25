@@ -50,6 +50,9 @@ class WeatherTests(unittest.TestCase):
         asked = len(self.calls)
         weather.summary("today", "某")
         self.assertEqual(len(self.calls), asked)                  # cached
+        self.clock.t += 301                                       # soon enough for the frame to get a new forecast
+        weather.summary("today", "某")
+        self.assertGreater(len(self.calls), asked)
         self.assertEqual(weather.summary("2026-11-30"), "❌ 無法取得天氣資料：最多只能查詢未來 7 天的天氣")
 
     def test_the_day_says_whether_its_morning_is_still_in_the_forecast(self):

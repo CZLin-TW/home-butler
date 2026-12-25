@@ -2,7 +2,7 @@
 
 Carried over from the old client (weather_api.py, observation_api.py):
 - A place is a county/city, "county + township", or a township alone (tried with 市/區/鄉/鎮, Hsinchu first).
-- Only successful answers are cached: forecasts 30 minutes, station readings 10 minutes. A failure is
+- Only successful answers are cached: forecasts 5 minutes, station readings 10 minutes. A failure is
   never cached, so a recovered service is used at once.
 - One question has 10 seconds in total across all its requests.
 - The forecast's "today": daytime weather first; lowest/highest temperature and apparent temperature;
@@ -21,7 +21,8 @@ from datetime import date, datetime, timedelta, tzinfo
 BASE = "https://opendata.cwa.gov.tw/api/v1/rest/datastore"
 DEFAULT_LOCATION = "竹北市"
 BUDGET_SECONDS = 10
-FORECAST_TTL, OBSERVATION_TTL = 1800, 600
+# New forecasts come at 05:30, 11:30, 17:30 and 23:30; the e-ink frame shows one within half an hour.
+FORECAST_TTL, OBSERVATION_TTL = 300, 600
 WEEKDAY = "一二三四五六日"
 CITY_DATA_ID = {
     "宜蘭縣": "F-D0047-003", "桃園市": "F-D0047-007", "新竹縣": "F-D0047-011", "苗栗縣": "F-D0047-015",

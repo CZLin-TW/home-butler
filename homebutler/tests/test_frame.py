@@ -56,7 +56,7 @@ class FrameTests(StoreTest):
     def test_the_evening_keeps_the_whole_days_range_and_takes_the_newest_weather(self):
         self.frame.status()
         self.weather.days["2026-10-21"] = {"min_t": 19, "max_t": 21, "pop": 80, "wx": "陰有雨", "whole_day": False}
-        self.at = datetime(2026, 10, 21, 20, tzinfo=ZONE)
+        self.at = datetime(2026, 10, 21, 18, tzinfo=ZONE)
         _, day, today, _ = self.frame.content()
         self.assertEqual((day, today), (date(2026, 10, 21), {"low": 18, "high": 27, "rain": 80, "weather": "rain"}))
         self.weather.days["2026-10-21"].update(max_t=29)         # hotter than was forecast
@@ -64,7 +64,7 @@ class FrameTests(StoreTest):
 
     def test_a_range_kept_from_another_day_is_not_used(self):
         self.frame.status()
-        self.at = datetime(2026, 10, 22, 20, tzinfo=ZONE)
+        self.at = datetime(2026, 10, 22, 18, tzinfo=ZONE)
         self.weather.days["2026-10-22"]["whole_day"] = False
         self.weather.days["2026-10-23"] = {"min_t": 10, "max_t": 12, "pop": 0, "wx": "晴", "whole_day": True}
         self.assertEqual(self.frame.content()[2]["high"], 22)
@@ -107,7 +107,7 @@ class ApiTests(StoreTest):
     def test_ha_fetches_the_settings_and_the_picture(self):
         ha = {"Authorization": "Bearer " + self.ha}
         status = self.client.get("/v2/home-assistant/frame", headers=ha).json()
-        self.assertEqual((status["enabled"], status["times"]), (True, ["06:00", "20:00"]))
+        self.assertEqual((status["enabled"], status["times"]), (True, ["06:00", "18:00"]))
         answer = self.client.get(f"/v2/home-assistant/frame/{status['version']}.jpg", headers=ha)
         self.assertEqual((answer.status_code, answer.headers["content-type"], answer.content[:2]), (200, "image/jpeg", b"\xff\xd8"))
         self.assertEqual(self.client.get("/v2/home-assistant/frame/other.jpg", headers=ha).status_code, 404)

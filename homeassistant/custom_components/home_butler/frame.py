@@ -28,7 +28,7 @@ INTERVAL = 600
 TIMEOUT = 60                           # the first download of a version waits for the backend to draw it
 MAX_BYTES = 1_000_000                  # the frame failed on 1.3 MB and managed 0.87 MB
 EARLY = timedelta(minutes=10)          # it may come a little early; that visit is still the planned one
-DEFAULT = {"enabled": True, "times": ["06:00", "20:00"]}
+DEFAULT = {"enabled": True, "times": ["06:00", "18:00"]}
 EMPTY = {"battery": None, "asked_at": None, "shown_at": None, "next_at": None, "pending": False}
 VERSION = re.compile(r"\d{8}-[0-9a-f]{12}")
 
