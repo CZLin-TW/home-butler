@@ -27,7 +27,7 @@ HB 每五分鐘從同一份快照取一筆歷史，保留原 Sheet 名稱、補�
 不要把等級換算成 lux。HA registry ID 固定來源，改顯示名或實體 ID 不會換感測器；
 刪除後建立的同名實體不會自動冒充原來源，需要重新配對。
 
-HB 使用原 Sheet「溫度補償／濕度補償」，每次投影只套用一次；HA 不再加一次相同補償。
+HB 使用原 Sheet「溫度補償／濕度補償」，每次投影只套用一次；HA 不再加一次相同補償。區域的數值（1.15.0）不套用這個補償。
 如果 HA 已做了同樣校正，先調整設定避免雙重校正。HA last_updated 是狀態更新時間，
 WSS received_at 是同步時間，均不宣稱是新的物理量測時間。
 失聯／超過 90 秒無快照／實體 unavailable／單位錯誤，都回 null；不回填舊數值或零。
@@ -100,4 +100,4 @@ min_kelvin／max_kelvin、mode（temperature／color／mixed／null）、hs、ke
 先部署後端並確認 CI，再以 `install.sh <完整 commit SHA> home_butler` 更新到 1.5.0，
 重啟 HA，最後部署／重新整理 Dashboard。此次不需更新 switchbot_hub_light，原選取清單保留。
 舊 HA 不宣告 color_control，因此前端不顯示色盤；legacy PC 色彩請求回 409，不能假裝成功。
-HA 區域與 Hue 房間／區域仍是不同概念；區域統一另案處理，不變更 UUID 或既有提醒目標。
+HA 區域與 Hue 房間／區域仍是不同概念；1.15.0 起清單會附上每一個在 HA 的哪個區域，不變更 UUID 或既有提醒目標（見 [區域狀態](README.md#區域狀態home_butler-11502026-12-26)）。

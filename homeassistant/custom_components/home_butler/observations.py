@@ -1,7 +1,9 @@
 """Explicit registry-based selection; names and entity IDs may change safely."""
 import math
 
-from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
+
+from .placement import area_of
 
 
 def select_sources(hass, entity_ids):
@@ -53,16 +55,11 @@ def project_state(source, state, entity_id=None, area=""):
 
 
 def snapshot(hass, sources):
-    registry, devices, areas = er.async_get(hass), dr.async_get(hass), ar.async_get(hass)
-    result = []
+    registry, result = er.async_get(hass), []
     for source in sources:
         entry = registry.async_get(source["id"])
         state = hass.states.get(entry.entity_id) if entry else None
-        area_id = entry.area_id if entry else None
-        if not area_id and entry and entry.device_id:
-            device = devices.async_get(entry.device_id)
-            area_id = device.area_id if device else None
-        area = areas.async_get_area(area_id) if area_id else None
+        area = area_of(hass, entry)
         result.append(project_state(source, state, entry.entity_id if entry else None,
                                     area.name if area else ""))
     return result

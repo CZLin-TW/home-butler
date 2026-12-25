@@ -24,6 +24,20 @@ def valid_source(entry, state, kind):
             and state.attributes.get("unit_of_measurement") == unit)
 
 
+def read_value(entry, state, kind):
+    """The state as a number, or None when it is not one this kind can have."""
+    if not valid_source(entry, state, kind):
+        return None
+    try:
+        number = float(state.state)
+    except (ValueError, TypeError):
+        return None
+    _, _, low, high = KINDS[kind]
+    if not math.isfinite(number) or not low <= number <= high or (kind == "light_level" and not number.is_integer()):
+        return None
+    return number
+
+
 def select_environment(hass, mapping):
     if not isinstance(mapping, dict) or len(mapping) > 20:
         raise ValueError("Invalid sensor mapping")
@@ -64,15 +78,7 @@ def snapshot(hass, sources):
         entry = by_id.get(source["id"])
         entity_id = entry.entity_id if entry else source["entity_id"]
         state = hass.states.get(entity_id) if entry else None
-        value = None
-        if valid_source(entry, state, source["kind"]):
-            try:
-                number = float(state.state)
-                _, _, low, high = KINDS[source["kind"]]
-                if math.isfinite(number) and low <= number <= high and (source["kind"] != "light_level" or number.is_integer()):
-                    value = number
-            except (ValueError, TypeError):
-                pass
+        value = read_value(entry, state, source["kind"])
         result.append({**source, "entity_id": entity_id, "value": value,
                        "available": value is not None,
                        "source_updated_at": state.last_updated.timestamp() if state else None})

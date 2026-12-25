@@ -12,8 +12,10 @@ import re
 import time
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import entity_registry as er
 from . import hue_model as model
 from . import hue_color
+from .placement import area_of
 
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 ACTIONS = {"hue.list_areas", "hue.set_state", "hue.recall_scene", "hue.set_effect", "hue.notify", "hue.breathe"}
@@ -39,6 +41,14 @@ async def resources(hass, entry_id):
         if isinstance(item, dict) and item.get("type") in result and UUID.fullmatch(str(item.get("id", ""))):
             result[item["type"]].append(item)
     return result
+
+
+def area_name(hass, group_id):
+    """The HA area a group is in: the Hue integration's light for it has the same id. "" for the whole home, which has no light."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("light", "hue", group_id)
+    area = area_of(hass, registry.async_get(entity_id)) if entity_id else None
+    return area.name[:100] if area else ""
 
 
 async def group_options(hass, previous=()):
@@ -189,6 +199,9 @@ class HueCommands:
                         selected.setdefault(eid, set()).add(group_id)
                     catalogs = [(eid, groups, await resources(self.hass, eid)) for eid, groups in selected.items()]
                     writes, result = plan(action, payload, catalogs)
+                    if action == "hue.list_areas":
+                        for group in result["areas"]:
+                            group["area"] = area_name(self.hass, group["id"])
                     if len(json.dumps(result).encode()) > 100000:
                         return response
                     applied = []

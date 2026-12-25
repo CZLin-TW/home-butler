@@ -12,7 +12,7 @@ from .observations import snapshot
 from .transport import AuthError, LinkError, OutboundLink, validate_connection
 from .climates import ClimateCommands, snapshot as climate_snapshot
 from .ir_buttons import IRCommands, snapshot as ir_snapshot
-from . import environment
+from . import areas, environment
 from .hue import HueCommands
 from .theater import LocalTheaterRelay, TheaterRelay
 from .automations import AutomationLog
@@ -64,6 +64,7 @@ async def async_setup_entry(hass, entry):
                         computers=reader.snapshot if reader else None,
                         system_health=lambda: system_health.unhealthy(hass),
                         frame=frame.snapshot if frame else None,
+                        areas=lambda: areas.snapshot(hass),
                         path=path, protocol=protocol, place=placer(hass))
 
     @callback
@@ -78,7 +79,7 @@ async def async_setup_entry(hass, entry):
         # An automation switched on or off should show up without waiting for the heartbeat.
         if automation_log and isinstance(entity_id, str) and entity_id.startswith("automation."):
             link.notify()
-        elif entity_id in current_entity_ids(hass, sources + climates + buttons + sensors):
+        elif entity_id in current_entity_ids(hass, sources + climates + buttons + sensors) or entity_id in areas.entity_ids(hass):
             link.notify()
 
     @callback

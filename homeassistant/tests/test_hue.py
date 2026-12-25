@@ -10,6 +10,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.home_butler.hue import HueCommands, group_options, select_groups
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.util.color import color_hs_to_xy
 
 G, R, L, D, S, T = [f"00000000-0000-0000-0000-{n:012d}" for n in range(1, 7)]
@@ -61,6 +62,15 @@ async def test_catalogue_preserves_uuid_scene_effect_and_explicit_selection(hass
         await select_groups(hass, [entry.entry_id + "/" + S])
     empty = await HueCommands(hass, []).execute(frame())
     assert empty["result"]["areas"] == []
+
+
+async def test_a_group_says_which_ha_area_its_light_is_in(hass, native):
+    _, _, commands = native
+    assert (await commands.execute(frame()))["result"]["areas"][0]["area"] == ""        # no light for it in HA
+    light = er.async_get(hass).async_get_or_create("light", "hue", G)
+    assert (await commands.execute(frame(request_id="b" * 32)))["result"]["areas"][0]["area"] == ""
+    er.async_get(hass).async_update_entity(light.entity_id, area_id=ar.async_get(hass).async_create("房間一").id)
+    assert (await commands.execute(frame(request_id="c" * 32)))["result"]["areas"][0]["area"] == "房間一"
 
 
 @pytest.mark.parametrize(("action", "payload", "path", "body"), [
