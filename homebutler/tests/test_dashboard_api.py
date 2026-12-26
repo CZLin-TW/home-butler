@@ -297,12 +297,15 @@ class ApiTests(StoreTest):
             s.add(CalendarLink(member_id=member.id, todo_id=later["id"], event_id="e", series_id="series"))
         self.assertEqual(self.client.patch(f"/v2/todos/{later['id']}", json={"repeat": {"rule": "daily"}}, headers=self.headers()).status_code, 409)
 
-    def test_members_choose_the_room_a_light_is_shown_in(self):
+    def test_a_light_is_shown_in_the_area_ha_puts_it_in(self):
         area_id = self.client.get("/v2/lighting", headers=self.headers()).json()["areas"][0]["area_id"]
         remote = self.headers(str(self.remote_id), "remote")
-        self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"room": "房間一"}, headers=remote).status_code, 403)
-        self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"room": "房間一"}, headers=self.headers()).json()["room"], "房間一")
-        self.assertEqual(self.client.get("/v2/lighting", headers=remote).json()["areas"][0]["room"], "房間一")      # an older integration
-        for place in ("房間二", ""):                                                                                # HA says where it is
+        self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"display_name": "燈一"}, headers=remote).status_code, 403)
+        self.assertEqual(self.client.patch(f"/v2/lighting/areas/{area_id}", json={"room": "房間一"}, headers=self.headers()).status_code, 422)
+        for place in ("房間二", ""):
             self.link.light["area"] = place
             self.assertEqual(self.client.get("/v2/lighting", headers=remote).json()["areas"][0]["room"], place)
+        self.link.light["area"] = "房間二"
+        self.client.get("/v2/lighting", headers=remote)
+        del self.link.light["area"]                                                  # an older integration does not say: it stays
+        self.assertEqual(self.client.get("/v2/lighting", headers=remote).json()["areas"][0]["room"], "房間二")

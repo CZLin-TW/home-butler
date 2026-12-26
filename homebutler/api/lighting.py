@@ -41,7 +41,6 @@ class AreaSettings(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
     reminders: bool | None = None
     is_default: bool | None = None
-    room: str | None = Field(default=None, max_length=100)     # "" shows it above the rooms
 
 
 @router.patch("/areas/{area_id}")
@@ -56,8 +55,6 @@ def area_settings(area_id: int, body: AreaSettings, request: Request, user: Dash
             area.display_name = body.display_name.strip()
         if body.reminders is not None:
             area.enabled = body.reminders
-        if body.room is not None:
-            area.room = body.room.strip()
         if body.is_default:
             s.query(LightArea).filter(LightArea.household_id == area.household_id).update({"is_default": False})
         if body.is_default is not None:
