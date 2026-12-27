@@ -109,7 +109,7 @@ async def test_a_visit_shows_the_picture_and_is_done_when_the_frame_says_so():
     await frame.read_once()
     first = await frame.pull("91", "http://192.168.1.2")
     assert (first["status"], first["type"]) == (200, "SHOW")
-    assert first["data"]["next_cron_time"] == "2026-01-10T10:00:00Z"
+    assert first["data"]["next_cron_time"] == "2026-01-09T22:14:00Z"     # back in 15 minutes to check
     assert first["data"]["image_url"].startswith("http://192.168.1.2/api/home_butler/frame/image/")
     assert first["data"]["image_url"].endswith("_P.jpg")
     assert frame.snapshot() == {"battery": 91, "asked_at": int(now[0].timestamp()), "shown_at": None,
@@ -137,12 +137,68 @@ async def test_without_a_picture_for_today_the_frame_keeps_the_one_it_has():
     await frame.read_once()
     now[0] = at(6, day=11)
     old = await frame.pull("90", "http://h")                            # yesterday's picture is not shown
-    assert old == {"status": 204, "message": "Nothing to show", "data": {"next_cron_time": "2026-01-11T10:00:00Z"}}
+    assert old == {"status": 204, "message": "Nothing to show", "data": {"next_cron_time": "2026-01-10T22:15:00Z"}}
     session.answers = [told("20260111-0123456789ab", enabled=False), Answer(200, JPEG)]
     await frame.read_once()
     off = await frame.pull("90", "http://h")                            # switched off: still told when to come back
     assert off["status"] == 204 and off["data"]["next_cron_time"]
     assert frame.snapshot()["pending"] is False
+
+
+async def visit(frame):
+    answer = await frame.pull("90", "http://h")
+    told_back = datetime.strptime(answer["data"]["next_cron_time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return answer["status"], told_back.astimezone(HOME)
+
+
+async def test_it_comes_back_once_to_check_and_then_sleeps_until_the_next_update():
+    now = [at(5, 52)]
+    frame, session, _, _ = make(now)
+    session.answers = [told(), Answer(200, JPEG)]
+    await frame.read_once()
+    assert await visit(frame) == (200, at(6, 7))
+    await frame.shown(True)
+    now[0] = at(6, 6)
+    assert await visit(frame) == (204, at(18))                          # shown: not drawn a second time
+    assert (frame.snapshot()["pending"], frame.snapshot()["next_at"]) == (False, int(at(18).timestamp()))
+    now[0] = at(17, 52)
+    assert await visit(frame) == (200, at(18, 7))                       # the next update starts over
+
+
+async def test_a_picture_that_was_not_shown_is_given_again_up_to_three_times(caplog):
+    now = [at(5, 52)]
+    frame, session, _, _ = make(now)
+    session.answers = [told(), Answer(200, JPEG)]
+    await frame.read_once()
+    seen = []
+    for minute in (52, 67, 82):
+        now[0] = at(5) + timedelta(minutes=minute)
+        seen.append(await visit(frame))
+        assert frame.snapshot()["next_at"] == int(at(18).timestamp())   # HomeButler hears the planned update only
+        assert frame.snapshot()["pending"] is True
+    assert seen == [(200, at(6, 7)), (200, at(6, 22)), (200, at(18))]
+    assert caplog.text.count("did not ask for the file") == 2
+    await frame.shown(True)
+    assert frame.snapshot()["pending"] is False
+
+
+async def test_a_visit_later_the_same_day_gets_the_picture_even_if_it_was_shown():
+    now = [at(5, 52)]
+    frame, session, _, _ = make(now)
+    session.answers = [told(), Answer(200, JPEG)]
+    await frame.read_once()
+    await visit(frame)
+    await frame.shown(True)
+    now[0] = at(9)                                                      # woken by hand, or set up again
+    assert await visit(frame) == (200, at(9, 15))
+
+
+async def test_coming_back_never_skips_an_update_that_is_sooner():
+    now = [at(5, 52)]
+    frame, session, _, _ = make(now)
+    session.answers = [told(times=["06:00", "06:05"]), Answer(200, JPEG)]
+    await frame.read_once()
+    assert await visit(frame) == (200, at(6, 5))
 
 
 async def test_only_the_frame_itself_is_answered(hass, hass_client_no_auth):
@@ -160,9 +216,10 @@ async def test_only_the_frame_itself_is_answered(hass, hass_client_no_auth):
     assert pulled.status == 200 and "Content-Encoding" not in pulled.headers and pulled.content_length
     url = (await pulled.json())["data"]["image_url"]
     image = await client.get(url[url.index("/api/"):])
+    assert frame.downloaded is True
     assert (image.status, image.content_type, image.content_length, await image.read()) == (200, "image/jpeg", len(JPEG), JPEG)
     assert await (await client.get(paths[1])).json() == {"status": 200, "message": "ok"}
-    assert frame.snapshot()["pending"] is False and frame.snapshot()["battery"] == 80
+    assert frame.snapshot()["pending"] is False and frame.snapshot()["battery"] == 80 and frame.downloaded is None
     eink.unregister(hass)
     assert (await client.get(paths[0])).status == 404
 

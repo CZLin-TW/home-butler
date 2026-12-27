@@ -5,6 +5,10 @@ The frame sleeps and cannot be reached; it wakes at the time it was last told an
 the screen. So the settings and the picture are fetched from HomeButler ahead of time and the frame is answered
 at once from memory. HomeButler hears how the last visit went with the snapshots.
 
+A visit can fail without a word (2026-12-27: it took the answer and never reported), and the frame sleeps until
+the time in that answer. So with every picture it is told to come back shortly: by then the picture is on the
+screen and it is sent to sleep until the next update, or it is given the picture again.
+
 The frame has no way to authenticate: only its own (fixed) address is answered, everyone else gets 404.
 Protocol, limits and how to point a frame here for the first time: homeassistant/README.md「電子相框」.
 """
@@ -28,6 +32,8 @@ INTERVAL = 600
 TIMEOUT = 60                           # the first download of a version waits for the backend to draw it
 MAX_BYTES = 1_000_000                  # the frame failed on 1.3 MB and managed 0.87 MB
 EARLY = timedelta(minutes=10)          # it may come a little early; that visit is still the planned one
+CHECK = timedelta(minutes=15)          # after a picture it comes back this soon, in case it was not shown
+TRIES = 3                              # visits per update that may ask for another; also ends a loop of early wakes
 DEFAULT = {"enabled": True, "times": ["06:00", "18:00"]}
 EMPTY = {"battery": None, "asked_at": None, "shown_at": None, "next_at": None, "pending": False}
 VERSION = re.compile(r"\d{8}-[0-9a-f]{12}")
@@ -63,6 +69,8 @@ class Frame:
         self.version: str | None = None
         self.picture: bytes | None = None
         self.failing = False
+        self.tries = 0                      # visits for the current update
+        self.downloaded: bool | None = None  # whether the picture last offered was fetched; None: nothing to tell
 
     async def _get(self, path: str, read):
         async with self.session.get(self.url + path, headers={"Authorization": f"Bearer {self.key}"},
@@ -111,23 +119,37 @@ class Frame:
         await self._store()
 
     async def pull(self, battery: str | None, origin: str) -> dict:
-        """The frame woke. Always answers with the next visit: without one it would stop coming."""
+        """The frame woke. Always answers with the next visit: without one it would stop coming.
+        `next_at` is the next planned update; coming back to check in between stays between HA and the frame."""
         now = self.now()
         following = next_visit(self.settings["times"], now)
         enabled = self.settings["enabled"]
-        ready = enabled and self.picture is not None and self.version[:8] == f"{now:%Y%m%d}"
-        if enabled and not ready:
+        before = self.state
+        if self.downloaded is not None:
+            _LOGGER.warning("The frame was given a picture and never said it was shown; it %s the file",
+                            "asked for" if self.downloaded else "did not ask for")
+            self.downloaded = None
+        again = (before["asked_at"] is not None and before["next_at"] == int(following.timestamp())
+                 and timedelta() <= now - datetime.fromtimestamp(before["asked_at"], now.tzinfo) < 2 * CHECK)
+        self.tries = self.tries + 1 if again else 1
+        done = again and before["shown_at"] is not None and before["shown_at"] >= before["asked_at"]
+        wanted = enabled and not done
+        ready = wanted and self.picture is not None and self.version[:8] == f"{now:%Y%m%d}"
+        if wanted and not ready:
             _LOGGER.warning("The frame came but there is no picture for today; it keeps the one it has")
         level = int(battery) if battery and battery.isascii() and battery.isdigit() and int(battery) <= 100 else self.state["battery"]
-        await self._changed(battery=level, asked_at=int(now.timestamp()), next_at=int(following.timestamp()), pending=enabled)
-        data = {"next_cron_time": following.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        await self._changed(battery=level, asked_at=int(now.timestamp()), next_at=int(following.timestamp()), pending=wanted)
+        back = min(now + CHECK, following) if wanted and self.tries < TRIES else following
+        data = {"next_cron_time": back.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         if not ready:
             return {"status": 204, "message": "Nothing to show", "data": data}
+        self.downloaded = False
         # A name it has seen before makes it show the file it kept, so every visit gets a new one.
         data["image_url"] = f"{origin}{PATH}/image/{int(now.timestamp() * 1000)}_P.jpg"
         return {"status": 200, "type": "SHOW", "message": "Weather", "data": data}
 
     async def shown(self, success: bool) -> None:
+        self.downloaded = None
         if success:
             await self._changed(shown_at=int(self.now().timestamp()), pending=False)
         else:
@@ -171,10 +193,12 @@ class ImageView(_View):
     name = "api:home_butler:frame:image"
 
     async def get(self, request, name):
-        picture = self._frame(request).picture
-        if picture is None:
+        frame = self._frame(request)
+        if frame.picture is None:
             raise web.HTTPNotFound
-        return web.Response(body=picture, content_type="image/jpeg")
+        if frame.downloaded is not None:
+            frame.downloaded = True
+        return web.Response(body=frame.picture, content_type="image/jpeg")
 
 
 def register(hass, frame: Frame) -> None:
