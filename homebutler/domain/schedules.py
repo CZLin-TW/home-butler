@@ -9,7 +9,8 @@ dismisses them and are never sent again, nor revived by editing.
 Automatic shutdown (智能居家「自動關機小時數」1–168, and「自動關機暫緩時段」such as 22:00-07:00):
 - The first time an AC is seen on, a run (AutoOffCycle) starts and one shutdown is scheduled at
   start + hours, moved to the end of the hold window if it lands inside it (equal ends: always the next
-  such time). Changing temperature, mode or fan does not restart it.
+  such time). Changing temperature, mode or fan does not restart it. A run that starts in heating uses
+  the window after 暖氣 when the cell has one ("07:00-07:00 暖氣 09:00-09:00").
 - Seen off: the run ends; its shutdown, if still pending and still a shutdown, is cancelled. One that a
   person changed into another action stays as an ordinary schedule.
 - Hours set to 0 cancel the run's pending shutdown; setting them back does not revive it (next run).
@@ -80,6 +81,23 @@ def parse_window(text) -> tuple[int, int] | None:
     return start_h * 60 + start_m, end_h * 60 + end_m
 
 
+def parse_windows(text) -> tuple[tuple[int, int] | None, tuple[int, int] | None] | None:
+    """(window, heating window or None) from "07:00-07:00 暖氣 09:00-09:00"; None when any part is unreadable."""
+    if not isinstance(text, str):
+        return None
+    usual, separator, heating = text.partition("暖氣")
+    window, heat = parse_window(usual), parse_window(heating)
+    if (usual.strip() and not window) or (separator and not heat):
+        return None
+    return window, heat
+
+
+def hold_window(text, mode: str | None = None) -> tuple[int, int] | None:
+    """The window for a run that starts in this HA mode."""
+    window, heat = parse_windows(text) or (None, None)
+    return heat if mode == "heat" and heat else window
+
+
 def deferred(due: datetime, window: tuple[int, int] | None) -> datetime:
     """Local wall-clock `due`, moved to the window's end when it falls inside (start included, end not)."""
     due = due.replace(second=0, microsecond=0)
@@ -97,21 +115,26 @@ def shutdown_at(started: datetime, hours: int, window, zone: tzinfo) -> datetime
     return deferred(started.astimezone(zone) + timedelta(hours=hours), window).astimezone(started.tzinfo)
 
 
+def _window_text(window: tuple[int, int] | None) -> str | None:
+    return "%02d:%02d-%02d:%02d" % (*divmod(window[0], 60), *divmod(window[1], 60)) if window else None
+
+
 def settings_view(setting, now: datetime, zone: tzinfo) -> dict:
     """How the two cells are understood, so a typo shows before the AC runs."""
     hours_text = (setting.auto_off_hours_text if setting else "")[:40]
     window_text = (setting.auto_off_hold_text if setting else "")[:40]
-    hours, window = parse_hours(hours_text), parse_window(window_text)
+    hours, windows = parse_hours(hours_text), parse_windows(window_text)
+    window, heat = windows or (None, None)
     problems = []
     if hours is None:
         problems.append("hours_unreadable")
-    if window_text.strip() and not window:
+    if windows is None:
         problems.append("window_unreadable")
-    elif window and not hours and hours is not None:
+    elif (window or heat) and not hours and hours is not None:
         problems.append("window_without_hours")
     preview = shutdown_at(now, hours, window, zone) if hours else None
     return {"hours": hours or 0, "hours_text": hours_text, "window_text": window_text,
-            "window": "%02d:%02d-%02d:%02d" % (*divmod(window[0], 60), *divmod(window[1], 60)) if window else None,
+            "window": _window_text(window), "heat_window": _window_text(heat),
             "problems": problems, "preview_off_at": preview}
 
 
@@ -122,6 +145,10 @@ def _acs(session: Session):
     return list(session.execute(
         select(Device, DeviceEntity.ha_id).join(DeviceEntity, DeviceEntity.device_id == Device.id)
         .where(Device.kind == "ac", Device.removed_at.is_(None), DeviceEntity.role == "climate", DeviceEntity.removed_at.is_(None))))
+
+
+def _mode(state: dict, ha_id: str) -> str | None:
+    return next((c.get("hvac_mode") for c in state["climates"] if c["id"] == ha_id), None)
 
 
 def _power(state: dict, ha_id: str) -> str | None:
@@ -175,7 +202,7 @@ def reconcile(session: Session, state: dict, now: datetime, zone: tzinfo) -> set
         cycle = AutoOffCycle(device_id=device.id, started_at=now, hours=hours)
         session.add(cycle)
         session.flush()
-        window = parse_window(setting.auto_off_hold_text if setting else "")
+        window = hold_window(setting.auto_off_hold_text if setting else "", _mode(state, ha_id))
         session.add(Schedule(household_id=device.household_id, target_kind="ac", target_name=device.name, params={"power": "off"},
                              due_at=shutdown_at(now, hours, window, zone), source="auto_off", cycle_id=cycle.id,
                              created_by="系統", created_at=now, result=""))

@@ -90,6 +90,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(read("一", "22:00-07:00")["problems"], ["hours_unreadable"])
         self.assertEqual(read("1.5", "x")["problems"], ["hours_unreadable", "window_unreadable"])
         self.assertEqual(read("0", "22:00-07:00")["problems"], ["window_without_hours"])
+        self.assertEqual((good["heat_window"], read("1", "")["problems"]), (None, []))
+        both = read("1", "07:00-07:00 暖氣 09:00-09:00")
+        self.assertEqual((both["window"], both["heat_window"], both["problems"]), ("07:00-07:00", "09:00-09:00", []))
+        self.assertEqual(read("0", "暖氣 09:00-09:00")["problems"], ["window_without_hours"])
+        for text in ("07:00-07:00 暖氣", "07:00-07:00 暖氣 9點", "7點 暖氣 09:00-09:00", "07:00-07:00 09:00-09:00"):
+            self.assertEqual(read("1", text)["problems"], ["window_unreadable"])
 
 
 class SchedulerTests(StoreTest):
@@ -185,6 +191,22 @@ class SchedulerTests(StoreTest):
         self.set_cells(window="")
         self.tick(30)
         self.assertEqual(local(self.auto()[0].due_at), "2026-09-14 18:00")
+
+    def test_a_run_that_starts_in_heating_uses_the_heating_window(self):
+        self.set_cells(hours="1", window="07:00-07:00 暖氣 09:00-09:00")
+        self.link.mode = "heat"
+        self.tick()
+        self.link.mode = "off"
+        self.tick(5)
+        self.link.mode = "cool"
+        self.tick(5)
+        self.assertEqual([local(s.due_at) for s in self.auto()], ["2026-09-15 09:00", "2026-09-15 07:00"])
+        self.set_cells(window="07:00-07:00")
+        self.link.mode = "off"
+        self.tick(5)
+        self.link.mode = "heat"
+        self.tick(5)
+        self.assertEqual(local(self.auto()[-1].due_at), "2026-09-15 07:00")
 
     def test_unsure_state_is_not_off_and_holds_the_shutdown(self):
         self.tick()
