@@ -53,6 +53,18 @@ class FrameTests(StoreTest):
         self.assertIs(self.frame.picture(version), body)
         self.assertIsNone(self.frame.picture("20261020-000000000000"))
 
+    def test_every_weekday_is_level_with_the_date(self):
+        def middle(image, left, right):
+            top, bottom = image.crop((left, 0, right, 250)).convert("L").point(lambda v: 255 * (v < 128)).getbbox()[1::2]
+            return (top + bottom) / 2
+
+        same = {"low": 18, "high": 27, "rain": 20, "weather": "sunny"}
+        for day in range(21, 28):
+            image = poster.draw(date(2026, 12, day), same, same)
+            numerals = middle(image, 80, 170)                    # 12, before the slash
+            self.assertAlmostEqual(middle(image, 375, 440), numerals, delta=1.5, msg=day)        # the character
+            self.assertAlmostEqual(middle(image, 440, 470), numerals, delta=1.5, msg=day)        # the closing bracket
+
     def test_the_evening_keeps_the_whole_days_range_and_takes_the_newest_weather(self):
         self.frame.status()
         self.weather.days["2026-10-21"] = {"min_t": 19, "max_t": 21, "pop": 80, "wx": "陰有雨", "whole_day": False}

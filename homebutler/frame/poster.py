@@ -20,8 +20,9 @@ S = 3                # drawn this many times larger, for finer positions
 
 
 @lru_cache(maxsize=16)
-def font(size):
-    return ImageFont.truetype(str(Path(__file__).with_name("Jost_400Regular.ttf")), size * S)
+def font(size, name="Jost_400Regular.ttf"):
+    """Jost, or Week.otf: the seven characters 一二三四五六日 of Noto Sans CJK TC."""
+    return ImageFont.truetype(str(Path(__file__).with_name(name)), size * S)
 
 
 def texts(day: dict) -> tuple[str, str, str]:
@@ -61,6 +62,22 @@ class Poster:
                 break
             size = max(1, int(size * width * S / (right - left)))
         self.d.text((x * S - left - align * (right - left), y * S - (top + bottom) / 2), value, INK, font=f)
+
+    def today(self, x, y, day, size):
+        """12/30 (三). The slash reaches below the numerals, so the weekday is centred on the numerals' ink."""
+        def middle(value):
+            _, top, _, bottom = font(size).getbbox(value)
+            return (top + bottom) / 2
+
+        text = day.strftime("%m/%d")
+        self.label(x, y, text, size, 350)
+        y += (middle(text.replace("/", "")) - middle(text)) / S
+        x += font(size).getlength(text) / S + 24
+        self.label(x, y, "(", int(size * .83), 40)
+        self.label(x + size * .98, y, ")", int(size * .83), 40)
+        name, f = "一二三四五六日"[day.weekday()], font(62, "Week.otf")
+        _, first, _, last = f.getmask(name, "1").getbbox()      # getbbox of the font is not the ink for 一
+        self.d.text(((x + size * .6) * S, y * S - f.getbbox(name)[1] - (first + last) / 2), name, INK, font=f, anchor="ma")
 
     def rain(self, right, y, chance, size):
         w = min(font(size).getlength(chance) / S, size * 2.5)
@@ -132,7 +149,7 @@ def draw(day: date, today: dict, tomorrow: dict) -> Image.Image:
     temp, rain, kind = texts(today)
     next_temp, next_rain, next_kind = texts(tomorrow)
     p = Poster()
-    p.label(80, 122, day.strftime("%m/%d"), 92, 400)
+    p.today(80, 122, day, 92)
     p.rain(1120, 122, rain, 92)
     y, scale = {"showers": (631, .94), "thunderstorm": (535, 1), "partly_cloudy": (593, .97)}.get(kind, (574, 1))
     p.icon(kind, 600, y, scale)
