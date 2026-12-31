@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "加入 Hub 2 光照等級",
-        "description": "選取 Hub 2 原生溫度實體。溫度、濕度與光照共用原生查詢；變化由 SwitchBot 直接通知 HA，備援更新只補漏接（預設 60 秒，設 600 秒即足夠）。請停用舊的每分鐘更新自動化，避免重複查詢。光照為 1～20 級，不是 lux。",
+        "description": "選取 Hub 2 原生溫度實體。溫度、濕度與光照共用原生查詢；變化由 SwitchBot 直接通知 HA，備援更新只補漏接（預設 60 秒）。請停用舊的每分鐘更新自動化，避免重複查詢。光照為 1～20 級，不是 lux。",
         "data": {
           "hub_sensors": "Hub 2 溫度實體",
           "poll_interval": "備援更新間隔（秒，60～3600）"
@@ -13,7 +13,8 @@
     },
     "error": {
       "invalid_source": "請選取已載入的原生 SwitchBot Cloud Hub 2 溫度實體，不可重複。",
-      "invalid_poll_interval": "請輸入 60～3600 的整數秒數。"
+      "invalid_poll_interval": "請輸入 60～3600 的整數秒數。",
+      "too_many_reads": "Hub 太多，照這個間隔會用完 SwitchBot 一天的次數，空調等控制也會失效。請把間隔調到 {seconds} 秒以上。"
     },
     "abort": {
       "already_configured": "已設定此整合，請用設定選項調整 Hub 2 清單。"
@@ -23,7 +24,7 @@
     "step": {
       "init": {
         "title": "選取 Hub 2",
-        "description": "選取 Hub 2 原生溫度實體。溫度、濕度與光照共用原生查詢；變化由 SwitchBot 直接通知 HA，備援更新只補漏接（預設 60 秒，設 600 秒即足夠）。請停用舊的每分鐘更新自動化，避免重複查詢。光照為 1～20 級，不是 lux。",
+        "description": "選取 Hub 2 原生溫度實體。溫度、濕度與光照共用原生查詢；變化由 SwitchBot 直接通知 HA，備援更新只補漏接（預設 60 秒）。請停用舊的每分鐘更新自動化，避免重複查詢。光照為 1～20 級，不是 lux。",
         "data": {
           "hub_sensors": "Hub 2 溫度實體",
           "poll_interval": "備援更新間隔（秒，60～3600）"
@@ -32,7 +33,8 @@
     },
     "error": {
       "invalid_source": "請選取已載入的原生 SwitchBot Cloud Hub 2 溫度實體，不可重複。",
-      "invalid_poll_interval": "請輸入 60～3600 的整數秒數。"
+      "invalid_poll_interval": "請輸入 60～3600 的整數秒數。",
+      "too_many_reads": "Hub 太多，照這個間隔會用完 SwitchBot 一天的次數，空調等控制也會失效。請把間隔調到 {seconds} 秒以上。"
     }
   }
 }

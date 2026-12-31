@@ -8,8 +8,8 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.debounce import Debouncer
 
-from custom_components.switchbot_hub_light import poll
-from custom_components.switchbot_hub_light.const import poll_interval
+from custom_components.switchbot_hub_light import config_flow, poll
+from custom_components.switchbot_hub_light.const import check_daily_reads, poll_interval, shortest_interval
 from test_hub_light import setup_hub, cleanup_provider
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations", "cleanup_provider")
@@ -117,6 +117,27 @@ async def test_interval_options_validate_persist_and_replace_timer(hass, clock):
     clock.advance(60)
     await drain(hass, replacement)
     coordinator.update_method.assert_awaited_once()
+
+
+async def test_too_many_hubs_for_the_daily_limit_are_not_saved(hass, clock, monkeypatch):
+    native, source, entry, coordinator, own, manager = await setup(hass)
+    before = dict(entry.options)
+    monkeypatch.setattr(config_flow, "select_sources", lambda hass, entity_ids: list(entity_ids))
+    hubs = [f"sensor.hub_{number}" for number in range(7)]
+    result = await hass.config_entries.options.async_init(entry.entry_id,
+        data={"hub_sensors": hubs, "poll_interval": 60})
+    assert result["type"] == "form" and result["errors"]["base"] == "too_many_reads"
+    assert result["description_placeholders"]["seconds"] == "68"
+    assert dict(entry.options) == before and not manager.closed
+
+
+def test_daily_reads():
+    assert [shortest_interval(hubs) for hubs in (0, 1, 3, 6, 7, 8, 20)] == [60, 60, 60, 60, 68, 77, 192]
+    check_daily_reads(6, 60)
+    check_daily_reads(7, 68)
+    for hubs, interval in ((7, 60), (7, 67), (20, 191)):
+        with pytest.raises(ValueError, match="too_many_reads"):
+            check_daily_reads(hubs, interval)
 
 
 def test_interval_bounds():

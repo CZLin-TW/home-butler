@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Add Hub 2 light levels",
-        "description": "Select native Hub 2 temperature entities. Temperature, humidity and light share one native read. SwitchBot notifies Home Assistant of changes; this backup refresh catches missed ones (default 60 seconds, 600 is plenty). Disable any previous refresh automation to avoid duplicate requests. Light is a 1–20 level, not lux.",
+        "description": "Select native Hub 2 temperature entities. Temperature, humidity and light share one native read. SwitchBot notifies Home Assistant of changes; this backup refresh catches missed ones (default 60 seconds). Disable any previous refresh automation to avoid duplicate requests. Light is a 1–20 level, not lux.",
         "data": {
           "hub_sensors": "Hub 2 temperature entities",
           "poll_interval": "Backup refresh interval (seconds, 60–3600)"
@@ -13,7 +13,8 @@
     },
     "error": {
       "invalid_source": "Select distinct native temperature entities from loaded SwitchBot Cloud Hub 2 devices.",
-      "invalid_poll_interval": "Enter a whole number of seconds from 60 to 3600."
+      "invalid_poll_interval": "Enter a whole number of seconds from 60 to 3600.",
+      "too_many_reads": "That many hubs at this interval would use up SwitchBot's daily limit, and controls such as the air conditioners would stop working too. Set the interval to {seconds} seconds or more."
     },
     "abort": {
       "already_configured": "Already configured. Use options to change the selected hubs."
@@ -23,7 +24,7 @@
     "step": {
       "init": {
         "title": "Select Hub 2 devices",
-        "description": "Select native Hub 2 temperature entities. Temperature, humidity and light share one native read. SwitchBot notifies Home Assistant of changes; this backup refresh catches missed ones (default 60 seconds, 600 is plenty). Disable any previous refresh automation to avoid duplicate requests. Light is a 1–20 level, not lux.",
+        "description": "Select native Hub 2 temperature entities. Temperature, humidity and light share one native read. SwitchBot notifies Home Assistant of changes; this backup refresh catches missed ones (default 60 seconds). Disable any previous refresh automation to avoid duplicate requests. Light is a 1–20 level, not lux.",
         "data": {
           "hub_sensors": "Hub 2 temperature entities",
           "poll_interval": "Backup refresh interval (seconds, 60–3600)"
@@ -32,7 +33,8 @@
     },
     "error": {
       "invalid_source": "Select distinct native temperature entities from loaded SwitchBot Cloud Hub 2 devices.",
-      "invalid_poll_interval": "Enter a whole number of seconds from 60 to 3600."
+      "invalid_poll_interval": "Enter a whole number of seconds from 60 to 3600.",
+      "too_many_reads": "That many hubs at this interval would use up SwitchBot's daily limit, and controls such as the air conditioners would stop working too. Set the interval to {seconds} seconds or more."
     }
   }
 }
